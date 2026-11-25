@@ -43,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
@@ -214,6 +215,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String PROBLEMLIST = "Problem";
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
     public static final int CMS4 = 0;
     public static final int E2E = 1;
@@ -1868,6 +1870,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                                 MessageHandler h = Factory.getHandler(hl7TextMessage.getType(), hl7Body);
                                 if (h == null) continue;
 
+                                // a lab that only carries files (PDF) goes to Reports, its OBX values are not lab results
+                                boolean embeddedContent = h.isEmbeddedContent();
                                 String testNameReportedByLab = null;
                                 String comments = null;
                                 for (int i = 0; i < h.getOBRCount(); i++) {
@@ -1879,7 +1883,11 @@ public class DemographicExportAction42Action extends ActionSupport {
                                             comments = Util.addLine(comments, h.getOBXComment(i, j, k));
                                         }
 
-                                        if (StringUtils.filled(result) || StringUtils.filled(comments)) {
+                                        if (embeddedContent) {
+                                            if (StringUtils.filled(result)) {
+                                                exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j);
+                                            }
+                                        } else if (StringUtils.filled(result) || StringUtils.filled(comments)) {
                                            exportLabResult(patientRec, hl7TextMessage, hl7TxtInfo, h, testNameReportedByLab, result, comments, demoNo, i, j);
                                         }
                                     }
@@ -3362,6 +3370,67 @@ public class DemographicExportAction42Action extends ActionSupport {
 		exportLabResult(labMeaValues, labResults, demoNo);
 	}
 
+    /**
+     * Writes one OBX of a lab that carries a file (an embedded PDF) as a CDS Report of class
+     * "Lab Report", since a lab result value can only hold 120 characters of text.
+     *
+     * @param report Reports the new report element to fill
+     * @param h MessageHandler the parsed lab message
+     * @param name String the test name reported by the lab, used as the report sub class
+     * @param result String the OBX value: the base64 PDF
+     * @param comments String the OBX comments, or null
+     * @param i int the OBR index
+     * @param j int the OBX index
+     */
+    private void exportEmbeddedLabReport(Reports report, MessageHandler h, String name, String result, String comments, int i, int j) {
+        // a value that is not base64 is kept as a text report instead of a broken PDF
+        if (BASE64_PATTERN.matcher(result.trim()).matches()) {
+            report.addNewContent().setMedia(Base64.decodeBase64(result.trim()));
+            report.setFormat(cdsDt.ReportFormat.BINARY);
+            report.setFileExtensionAndVersion(Util.mimeToExt("application/pdf"));
+            addOneEntry(REPORTBINARY);
+        } else {
+            report.addNewContent().setTextContent(result);
+            report.setFormat(cdsDt.ReportFormat.TEXT);
+            report.setFileExtensionAndVersion(".txt");
+            addOneEntry(REPORTTEXT);
+        }
+        report.setClass1(cdsDt.ReportClass.LAB_REPORT);
+
+        // the CDS report sub class holds at most 60 characters
+        if (StringUtils.filled(name)) {
+            report.setSubClass(name.length() > 60 ? name.substring(0, 60) : name);
+        }
+
+        String observationDate = h.getTimeStamp(i, j);
+        if (UtilDateUtilities.StringToDate(observationDate, "yyyy-MM-dd HH:mm:ss") != null) {
+            report.addNewEventDateTime().setFullDateTime(Util.calDate(observationDate));
+        }
+
+        String requestDate = h.getRequestDate(i);
+        if (UtilDateUtilities.StringToDate(requestDate, "yyyy-MM-dd HH:mm:ss") != null) {
+            report.addNewSentDateTime().setFullDateTime(Util.calDate(requestDate));
+        }
+
+        if (StringUtils.filled(h.getPatientLocation())) {
+            report.setSourceFacility(h.getPatientLocation());
+        }
+
+        if (StringUtils.filled(h.getAccessionNum())) {
+            report.setMessageUniqueID(h.getAccessionNum());
+        }
+
+        if (StringUtils.filled(h.getDocName())) {
+            Util.writeNameSimple(report.addNewRecipientName(), h.getDocName());
+        }
+
+        // OBX comments and the patient level lab comment share the one Notes field
+        String notes = Util.addLine(comments, h.getNteForPID());
+        if (StringUtils.filled(notes)) {
+            report.setNotes(Util.replaceTags(notes));
+        }
+    }
+
     private void exportLabResult(HashMap<String, String> labMea, LaboratoryResults labResults, String demoNo) {
 
         //lab test code, test name, test name reported by lab
@@ -3396,15 +3465,21 @@ public class DemographicExportAction42Action extends ActionSupport {
 */
         //lab unit of measure
         String measureData = StringUtils.noNull(labMea.get("measureData"));
+        // a result value holds at most 120 characters; longer text is kept whole in TestResultsInformationReportedByTheLab
+        String fullResultText = null;
         if (StringUtils.filled(measureData)) {
             LaboratoryResults.Result result = labResults.addNewResult();
-            if (measureData.length() > 120 && !Base64.isBase64(measureData)) {
+            if (measureData.length() > 120) {
+                fullResultText = measureData;
                 measureData = measureData.substring(0, 120);
-                exportError.add("Error! Result text length > 120 - truncated; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
+                exportError.add("Error! Result text length > 120 - truncated, full text in Test Results Information; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
             }
             result.setValue(measureData);
             measureData = labMea.get("unit");
             if (StringUtils.filled(measureData)) result.setUnitOfMeasure(measureData);
+        }
+        if (fullResultText != null) {
+            labResults.setTestResultsInformationReportedByTheLab(Util.replaceTags(fullResultText));
         }
 
         //lab accession number
