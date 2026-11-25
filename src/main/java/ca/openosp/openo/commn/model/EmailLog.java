@@ -39,7 +39,9 @@ public class EmailLog extends AbstractModel<Integer> implements Comparable<Email
         EFORM,
         CONSULTATION,
         TICKLER,
-        DIRECT
+        DIRECT,
+        /** A patient document emailed from the document view */
+        DOCUMENT
     }
 
     @Id
