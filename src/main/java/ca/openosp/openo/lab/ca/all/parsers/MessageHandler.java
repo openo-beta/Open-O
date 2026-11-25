@@ -355,4 +355,13 @@ public interface MessageHandler {
     public String getNteForOBX(int i, int j);
 
     public String getNteForPID();
+
+    /**
+     * Tells whether this lab carries a file (PDF, image, RTF) instead of result values.
+     *
+     * @return boolean true when the lab is an embedded file, false by default
+     */
+    default boolean isEmbeddedContent() {
+        return false;
+    }
 }
