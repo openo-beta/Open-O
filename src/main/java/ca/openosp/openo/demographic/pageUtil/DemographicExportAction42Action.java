@@ -813,7 +813,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                             }
                             if (!systemIssue && cmm.getLinkByNote(cmn.getId()).isEmpty()) { //this is not an annotation
                                 encounter = cmn.getNote();
-                                if (encounter.startsWith("imported.cms4.2011.06"))
+                                if (encounter.startsWith("imported.cms4.2011.06") || encounter.startsWith("imported.cms5.2017.06"))
                                     continue; //this is a "header", cms4 only
                             }
 
