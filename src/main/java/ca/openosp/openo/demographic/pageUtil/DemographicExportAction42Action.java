@@ -594,7 +594,16 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                         //patient notes
                         String demoNotes = d.getDemographicNotes(demoNo);
-                        if (StringUtils.filled(demoNotes)) demo.setNoteAboutPatient(demoNotes);
+                        String demoAlertNote = d.getDemographicAlerts(demoNo);
+
+                        if (StringUtils.filled(demoNotes)) {
+                            demo.setNoteAboutPatient(demoNotes);
+                        }
+
+                        if (StringUtils.filled(demoAlertNote)) {
+                            String existing = StringUtils.filled(demo.getNoteAboutPatient()) ? "\n" + demo.getNoteAboutPatient() : "";
+                            demo.setNoteAboutPatient("[alert]: " + demoAlertNote + existing);
+                        }
 
                         String dob = StringUtils.noNull(DemographicData.getDob(demographic, "-"));
                         demo.setDateOfBirth(Util.calDate(dob));
