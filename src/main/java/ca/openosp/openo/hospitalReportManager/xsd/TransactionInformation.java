@@ -8,7 +8,7 @@ import javax.xml.bind.annotation.XmlType;
 import ca.openosp.openo.hospitalReportManager.xsd.PersonNameSimple;
 
 @XmlAccessorType(value=XmlAccessType.FIELD)
-@XmlType(name="", propOrder={"messageUniqueID", "deliverToUserID", "providers"})
+@XmlType(name="", propOrder={"messageUniqueID", "deliverToUserID", "provider"})
 @XmlRootElement(name="TransactionInformation", namespace="cds")
 public class TransactionInformation {
     @XmlElement(name="MessageUniqueID", namespace="cds", required=true)
