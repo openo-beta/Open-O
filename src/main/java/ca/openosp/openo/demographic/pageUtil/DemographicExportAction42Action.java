@@ -33,6 +33,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -215,6 +216,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String PROBLEMLIST = "Problem";
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
+    private static final long MAX_EMBEDDED_REPORT_BYTES = 10L * 1024 * 1024;
     private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
     public static final int CMS4 = 0;
@@ -224,6 +226,8 @@ public class DemographicExportAction42Action extends ActionSupport {
 
     Integer exportNo = 0;
     ArrayList<String> exportError = null;
+    // separate report files of the patient being exported, moved to the zip list once the patient XML is named
+    final ArrayList<File> patientSeparateFiles = new ArrayList<File>();
     HashMap<String, Integer> entries = new HashMap<String, Integer>();
     OscarProperties oscarProperties = OscarProperties.getInstance();
 
@@ -322,8 +326,12 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                     ArrayList<File> files = new ArrayList<File>();
                     ArrayList<String> dirs = new ArrayList<String>();
+                    // reports too large to embed, zipped into the same folder as their patient XML
+                    ArrayList<File> separateFiles = new ArrayList<File>();
+                    ArrayList<String> separateDirs = new ArrayList<String>();
                     exportError = new ArrayList<String>();
                     for (String demoNo : list) {
+                        patientSeparateFiles.clear();
                         if (StringUtils.empty(demoNo)) {
                             exportError.add("Error! No Demographic Number");
                             continue;
@@ -1885,7 +1893,7 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                                         if (embeddedContent) {
                                             if (StringUtils.filled(result)) {
-                                                exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j);
+                                                exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j, demoNo, hl7TxtInfo.getLabNumber(), tmpDir);
                                             }
                                         } else if (StringUtils.filled(result) || StringUtils.filled(comments)) {
                                            exportLabResult(patientRec, hl7TextMessage, hl7TxtInfo, h, testNameReportedByLab, result, comments, demoNo, i, j);
@@ -2017,97 +2025,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                         if (exReportsReceived) {
                             // REPORTS RECEIVED
                             ArrayList<EDoc> edoc_list = EDocUtil.listDemoDocs(loggedInInfo, demoNo);
-                            String annotation = null;
                             for (int j = 0; j < edoc_list.size(); j++) {
-                                EDoc edoc = edoc_list.get(j);
-
-                                File f = new File(edoc.getFilePath());
-                                if (!f.exists()) {
-                                    exportError.add("Error! Document \"" + f.getName() + "\" does not exist!");
-                                } else if (f.length() > Runtime.getRuntime().freeMemory()) {
-                                    exportError.add("Error! Document \"" + f.getName() + "\" too big to be exported. Not enough memory!");
-                                } else {
-                                    Reports rpr = patientRec.addNewReports();
-                                    if (edoc.getType() != null) {
-                                        cdsDt.ReportMedia.Enum mediaEnum = cdsDt.ReportMedia.Enum.forString(formatHrmEnum(edoc.getType()));
-                                        if (mediaEnum != null) {
-                                            rpr.setMedia(mediaEnum);
-                                        }
-                                    }
-                                    rpr.setFormat(cdsDt.ReportFormat.TEXT);
-
-                                    cdsDt.ReportContent rpc = rpr.addNewContent();
-                                    InputStream in = new FileInputStream(f);
-                                    byte[] b = new byte[(int) f.length()];
-
-                                    int offset = 0, numRead = 0;
-                                    while ((numRead = in.read(b, offset, b.length - offset)) >= 0
-                                            && offset < b.length) offset += numRead;
-
-                                    if (offset < b.length)
-                                        throw new IOException("Could not completely read file " + f.getName());
-                                    in.close();
-                                    if (edoc.getContentType() != null && edoc.getContentType().startsWith("text")) {
-                                        String str = new String(b);
-                                        rpc.setTextContent(str);
-                                        rpr.setFormat(cdsDt.ReportFormat.TEXT);
-                                        addOneEntry(REPORTTEXT);
-                                    } else {
-                                        rpc.setMedia(b);
-                                        rpr.setFormat(cdsDt.ReportFormat.BINARY);
-                                        addOneEntry(REPORTBINARY);
-                                    }
-
-                                    String contentType = Util.mimeToExt(edoc.getContentType());
-                                    if (StringUtils.empty(contentType)) contentType = cutExt(edoc.getFileName());
-                                    if (StringUtils.empty(contentType))
-                                        exportError.add("Error! No File Extension&Version info for Document \"" + edoc.getFileName() + "\"");
-                                    rpr.setFileExtensionAndVersion(contentType);
-
-                                    String docClass = edoc.getDocClass();
-                                    if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
-                                        rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
-                                    } else {
-                                        exportError.add("Error! No Class Type for Document \"" + edoc.getFileName() + "\"");
-                                        rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
-                                    }
-                                    String docSubClass = edoc.getDocSubClass();
-                                    if (StringUtils.filled(docSubClass)) {
-                                        rpr.setSubClass(docSubClass);
-                                    }
-                                    String obsDateStr = edoc.getObservationDate(); // TODO Should this actually be "edoc.getContentDateTime()"
-                                    Date observationDate = UtilDateUtilities.StringToDate(obsDateStr, "yyyy/MM/dd");
-                                    if (observationDate != null) {
-                                        rpr.addNewEventDateTime().setFullDateTime(Util.calDateTZD(observationDate));
-                                    } else {
-                                        exportError.add("Not exporting invalid Event Date (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
-                                    }
-                                    String dateTimeStamp = edoc.getDateTimeStamp();
-                                    if (UtilDateUtilities.StringToDate(dateTimeStamp, "yyyy-MM-dd HH:mm:ss") != null) {
-                                        rpr.addNewReceivedDateTime().setFullDateTime(Util.calDate(dateTimeStamp));
-                                    } else {
-                                        exportError.add("Not exporting invalid Received DateTime (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
-                                    }
-                                    Date reviewDateTime = edoc.getReviewDateTimeDate();
-                                    if (reviewDateTime != null) {
-                                        ReportReviewed reportReviewed = rpr.addNewReportReviewed();
-                                        reportReviewed.addNewDateTimeReportReviewed().setFullDate(Util.calDate(reviewDateTime));
-                                        Util.writeNameSimple(reportReviewed.addNewName(), edoc.getReviewerName());
-                                        String ohipNo = StringUtils.noNull(edoc.getReviewerOhip());
-                                        if (ohipNo.length() <= 6) reportReviewed.setReviewingOHIPPhysicianId(ohipNo);
-                                    }
-
-                                    if (StringUtils.filled(edoc.getSource())) {
-                                        Util.writeNameSimple(rpr.addNewSourceAuthorPhysician().addNewAuthorName(), edoc.getSource());
-                                    }
-                                    if (StringUtils.filled(edoc.getSourceFacility()))
-                                        rpr.setSourceFacility(edoc.getSourceFacility());
-
-                                    if (edoc.getDocId() == null) continue;
-
-                                    annotation = getNonDumpNote(CaseManagementNoteLink.DOCUMENT, Long.valueOf(edoc.getDocId()), null);
-                                    if (StringUtils.filled(annotation)) rpr.setNotes(annotation);
-                                }
+                                exportDocumentReport(patientRec, edoc_list.get(j), demoNo, j, tmpDir);
                             }
 
                             //HRM reports
@@ -2166,14 +2085,12 @@ public class DemographicExportAction42Action extends ActionSupport {
                                         }
 
                                         if (reportContent != null) {
-                                            if (reportContent != null) {
-                                                if (reportContent.get("textcontent") != null) {
-                                                    cdsDt.ReportContent content = rpr.addNewContent();
-                                                    content.setTextContent((String) reportContent.get("textcontent"));
-                                                } else if (reportContent.get("media") != null) {
-                                                    cdsDt.ReportContent content = rpr.addNewContent();
-                                                    content.setMedia((byte[]) reportContent.get("media"));
-                                                }
+                                            if (reportContent.get("textcontent") != null) {
+                                                cdsDt.ReportContent content = rpr.addNewContent();
+                                                content.setTextContent((String) reportContent.get("textcontent"));
+                                            } else if (reportContent.get("media") != null) {
+                                                cdsDt.ReportContent content = rpr.addNewContent();
+                                                content.setMedia((byte[]) reportContent.get("media"));
                                             }
                                         }
 
@@ -2527,7 +2444,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                         //export file to temp directory
                         try {
                             File directory = new File(tmpDir);
-                            if (!directory.exists()) {
+                            if (!directory.exists() || !directory.isDirectory()) {
                                 //this would never happen
                                 throw new Exception("Temporary Export Directory does not exist!");
                             }
@@ -2538,17 +2455,23 @@ public class DemographicExportAction42Action extends ActionSupport {
                             expFile += "_" + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
                             files.add(PathValidationUtils.validatePath(expFile + ".xml", directory));
                             dirs.add(getProviderName(demographic.getProviderNo()));
+                            for (File separateFile : patientSeparateFiles) {
+                                separateFiles.add(separateFile);
+                                separateDirs.add(dirs.get(dirs.size() - 1));
+                            }
                         } catch (Exception e) {
                             logger.error("Error", e);
                         }
-                        try {
-                            FileWriter fw = new FileWriter(files.get(files.size() - 1));
+                        try (FileWriter fw = new FileWriter(files.get(files.size() - 1))) {
+                            logger.info("Saving export document for demographic " + demoNo);
                             omdCdsDoc.save(fw, options);
                             fw.flush();
-                            fw.close();
 
                             //omdCdsDoc.save(files.get(files.size()-1), options);
 
+                        } catch (OutOfMemoryError oome) {
+                            logger.error("Out of memory while saving export for demographic " + demoNo + ". Document may be too large.", oome);
+                            throw new Exception("Export file is too large to process. Please contact support or try exporting with fewer records.");
                         } catch (IOException ex) {
                             logger.error("Error", ex);
                             throw new Exception("Cannot write .xml file(s) to export directory.\n Please check directory permissions.");
@@ -2578,6 +2501,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                     dirs.add("");
                     files.add(makeExportLog(files.get(0).getParentFile()));
                     dirs.add("");
+                    files.addAll(separateFiles);
+                    dirs.addAll(separateDirs);
 
                     //zip all export files
                     String zipName = files.get(0).getName().replace(".xml", ".zip");
@@ -3374,6 +3299,174 @@ public class DemographicExportAction42Action extends ActionSupport {
 	}
 
     /**
+     * Writes one document of the patient as a CDS Report. A document too large to embed is copied next to
+     * the patient XML and named in FilePath. A document that cannot be read or fails while its Report is
+     * built is left out with an error in the export log, and the rest of the export goes on.
+     *
+     * @param patientRec PatientRecord the patient record the Report is added to
+     * @param edoc EDoc the document
+     * @param demoNo String the patient number, used to name a separate file
+     * @param j int the position of the document in the patient's list, used in log messages
+     * @param tmpDir String the export folder
+     */
+    void exportDocumentReport(PatientRecord patientRec, EDoc edoc, String demoNo, int j, String tmpDir) {
+        File f = new File(edoc.getFilePath());
+        if (!f.exists()) {
+            exportError.add("Error! Document \"" + f.getName() + "\" does not exist!");
+        } else {
+            String contentType = Util.mimeToExt(edoc.getContentType());
+            if (StringUtils.empty(contentType)) contentType = cutExt(edoc.getFileName());
+
+            // a document too large to embed is copied next to the patient XML instead
+            File separateFile = null;
+            byte[] b = null;
+            try {
+                if (isTooLargeToEmbed(f.length())) {
+                    String docName = edoc.getDocId() != null ? edoc.getDocId() : String.valueOf(j + 1);
+                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_doc_" + docName + contentType, f, null);
+                } else {
+                    b = Files.readAllBytes(f.toPath());
+                }
+            } catch (IOException e) {
+                logger.error("Could not read document " + edoc.getDocId() + " for export", e);
+                exportError.add("Error! Document \"" + f.getName() + "\" could not be read, not exported");
+                return;
+            }
+
+            // one document that fails is left out with an error, the rest of the export goes on
+            int reportIndex = patientRec.sizeOfReportsArray();
+            try {
+                Reports rpr = patientRec.addNewReports();
+                if (edoc.getType() != null) {
+                    cdsDt.ReportMedia.Enum mediaEnum = cdsDt.ReportMedia.Enum.forString(formatHrmEnum(edoc.getType()));
+                    if (mediaEnum != null) {
+                        rpr.setMedia(mediaEnum);
+                    }
+                }
+                if (separateFile != null) {
+                    rpr.setFilePath(separateFile.getName());
+                    rpr.setFormat(cdsDt.ReportFormat.BINARY);
+                    addOneEntry(REPORTBINARY);
+                } else if (edoc.getContentType() != null && edoc.getContentType().startsWith("text")) {
+                    rpr.addNewContent().setTextContent(new String(b));
+                    rpr.setFormat(cdsDt.ReportFormat.TEXT);
+                    addOneEntry(REPORTTEXT);
+                } else {
+                    rpr.addNewContent().setMedia(b);
+                    rpr.setFormat(cdsDt.ReportFormat.BINARY);
+                    addOneEntry(REPORTBINARY);
+                }
+
+                if (StringUtils.empty(contentType))
+                    exportError.add("Error! No File Extension&Version info for Document \"" + edoc.getFileName() + "\"");
+                rpr.setFileExtensionAndVersion(contentType);
+
+                String docClass = edoc.getDocClass();
+                if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
+                    rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
+                } else {
+                    exportError.add("Error! No Class Type for Document \"" + edoc.getFileName() + "\"");
+                    rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+                }
+                String docSubClass = edoc.getDocSubClass();
+                if (StringUtils.filled(docSubClass)) {
+                    rpr.setSubClass(docSubClass);
+                }
+                String obsDateStr = edoc.getObservationDate(); // TODO Should this actually be "edoc.getContentDateTime()"
+                Date observationDate = UtilDateUtilities.StringToDate(obsDateStr, "yyyy/MM/dd");
+                if (observationDate != null) {
+                    rpr.addNewEventDateTime().setFullDateTime(Util.calDateTZD(observationDate));
+                } else {
+                    exportError.add("Not exporting invalid Event Date (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
+                }
+                String dateTimeStamp = edoc.getDateTimeStamp();
+                if (UtilDateUtilities.StringToDate(dateTimeStamp, "yyyy-MM-dd HH:mm:ss") != null) {
+                    rpr.addNewReceivedDateTime().setFullDateTime(Util.calDate(dateTimeStamp));
+                } else {
+                    exportError.add("Not exporting invalid Received DateTime (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
+                }
+                Date reviewDateTime = edoc.getReviewDateTimeDate();
+                if (reviewDateTime != null) {
+                    ReportReviewed reportReviewed = rpr.addNewReportReviewed();
+                    reportReviewed.addNewDateTimeReportReviewed().setFullDate(Util.calDate(reviewDateTime));
+                    Util.writeNameSimple(reportReviewed.addNewName(), edoc.getReviewerName());
+                    String ohipNo = StringUtils.noNull(edoc.getReviewerOhip());
+                    if (ohipNo.length() <= 6) reportReviewed.setReviewingOHIPPhysicianId(ohipNo);
+                }
+
+                if (StringUtils.filled(edoc.getSource())) {
+                    Util.writeNameSimple(rpr.addNewSourceAuthorPhysician().addNewAuthorName(), edoc.getSource());
+                }
+                if (StringUtils.filled(edoc.getSourceFacility()))
+                    rpr.setSourceFacility(edoc.getSourceFacility());
+
+                if (edoc.getDocId() != null) {
+                    String annotation = getNonDumpNote(CaseManagementNoteLink.DOCUMENT, Long.valueOf(edoc.getDocId()), null);
+                    if (StringUtils.filled(annotation)) rpr.setNotes(annotation);
+                }
+                if (separateFile != null) addSeparateReportFile(separateFile);
+            } catch (Exception e) {
+                logger.error("Could not export document " + edoc.getDocId(), e);
+                exportError.add("Error! Document \"" + f.getName() + "\" could not be exported: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+                if (patientRec.sizeOfReportsArray() > reportIndex) patientRec.removeReports(reportIndex);
+                if (separateFile != null) separateFile.delete();
+            }
+        }
+    }
+
+    /**
+     * Tells whether a report is too large to embed in the patient XML: over 10 MB, or more than the memory
+     * still available (free heap plus what the heap can still grow by).
+     *
+     * @param size long the report size in bytes
+     * @return boolean true when the report must go to a separate file
+     */
+    private boolean isTooLargeToEmbed(long size) {
+        Runtime runtime = Runtime.getRuntime();
+        long availableMemory = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory();
+        return size > MAX_EMBEDDED_REPORT_BYTES || size > availableMemory;
+    }
+
+    /**
+     * Writes a report that is too large to embed as its own file in the export folder (OntarioMD
+     * Implementation Guide 15.1). A file left half written by a failed copy is deleted.
+     *
+     * @param tmpDir String the export folder
+     * @param fileName String the name of the separate file, unique within the export
+     * @param source File the file to copy, or null to write data
+     * @param data byte[] the report bytes, used when source is null
+     * @return File the separate file
+     * @throws IOException when the file cannot be written
+     */
+    private File writeSeparateReportFile(String tmpDir, String fileName, File source, byte[] data) throws IOException {
+        File target = PathValidationUtils.validatePath(fileName, new File(tmpDir));
+        try {
+            if (source != null) {
+                Files.copy(source.toPath(), target.toPath());
+            } else {
+                Files.write(target.toPath(), data);
+            }
+        } catch (IOException e) {
+            Files.deleteIfExists(target.toPath());
+            throw e;
+        }
+        return target;
+    }
+
+    /**
+     * Adds a separate report file to the patient being exported. It is zipped into the same folder as the
+     * patient XML, whose report FilePath names it. The export log notes it, so the importing vendor knows
+     * this patient uses separate report files.
+     *
+     * @param separateFile File the separate report file
+     */
+    private void addSeparateReportFile(File separateFile) {
+        patientSeparateFiles.add(separateFile);
+        logger.warn("Report " + separateFile.getName() + " of " + separateFile.length() + " bytes exported as a separate file, not embedded");
+        exportError.add("Report \"" + separateFile.getName() + "\" is larger than 10 MB, exported as a separate file next to the patient XML");
+    }
+
+    /**
      * Writes one OBX of a lab that carries a file (an embedded PDF) as a CDS Report of class
      * "Lab Report", since a lab result value can only hold 120 characters of text.
      *
@@ -3384,13 +3477,32 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @param comments String the OBX comments, or null
      * @param i int the OBR index
      * @param j int the OBX index
+     * @param demoNo String the patient number, used with the lab number to name a PDF too large to embed
+     * @param labNo int the lab number
+     * @param tmpDir String the export folder that the separate PDF is written to
      */
-    private void exportEmbeddedLabReport(Reports report, MessageHandler h, String name, String result, String comments, int i, int j) {
+    void exportEmbeddedLabReport(Reports report, MessageHandler h, String name, String result, String comments, int i, int j, String demoNo, int labNo, String tmpDir) {
         // a value that is not base64 is kept as a text report instead of a broken PDF
         if (BASE64_PATTERN.matcher(result.trim()).matches()) {
-            report.addNewContent().setMedia(Base64.decodeBase64(result.trim()));
+            byte[] pdf = Base64.decodeBase64(result.trim());
+            String fileExt = Util.mimeToExt("application/pdf");
+            File separateFile = null;
+            if (isTooLargeToEmbed(pdf.length)) {
+                try {
+                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_lab_" + labNo + "_" + i + "-" + j + fileExt, null, pdf);
+                } catch (IOException e) {
+                    // the PDF is already in memory, so it is embedded instead
+                    logger.error("Could not write lab " + labNo + " PDF as a separate file, embedding it", e);
+                }
+            }
+            if (separateFile != null) {
+                report.setFilePath(separateFile.getName());
+                addSeparateReportFile(separateFile);
+            } else {
+                report.addNewContent().setMedia(pdf);
+            }
             report.setFormat(cdsDt.ReportFormat.BINARY);
-            report.setFileExtensionAndVersion(Util.mimeToExt("application/pdf"));
+            report.setFileExtensionAndVersion(fileExt);
             addOneEntry(REPORTBINARY);
         } else {
             report.addNewContent().setTextContent(result);
@@ -3653,10 +3765,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         Document doc = null;
         try {
             doc = builder.parse(f);
-        } catch (SAXException e) {
-            logger.error("Parse exception", e);
-            return false;
-        } catch (IOException e) {
+        } catch (Exception e) {
             logger.error("Parse exception", e);
             return false;
         }
@@ -3665,10 +3774,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         Validator validator = schema.newValidator();
         try {
             validator.validate(new DOMSource(doc));
-        } catch (SAXException e) {
-            logger.error("In file '" + f.getName() + "': " + e.getMessage());
-            return false;
-        } catch (IOException e) {
+        } catch (Exception e) {
             logger.error("In file '" + f.getName() + "': " + e.getMessage());
             return false;
         }
