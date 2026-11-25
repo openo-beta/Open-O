@@ -2788,7 +2788,10 @@ public class DemographicExportAction42Action extends ActionSupport {
             }
         }
         for (Map.Entry<String, Integer> entry : fileCount.entrySet()) {
-            out.write("	" + entry.getKey().split("_")[0] + " " + entry.getKey().split("_")[1] + ": " + entry.getValue());
+            // the key is First_Last_OHIP, or empty for a patient without an MRP
+            String[] name = entry.getKey().split("_");
+            String doctor = name.length > 1 ? name[0] + " " + name[1] : "No MRP";
+            out.write("	" + doctor + ": " + entry.getValue());
             out.newLine();
         }
         out.write("Number of errors				   : ");
