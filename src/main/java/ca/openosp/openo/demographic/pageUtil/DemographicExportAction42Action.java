@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import javax.servlet.http.Cookie;
@@ -217,6 +218,9 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
     private static final long MAX_EMBEDDED_REPORT_BYTES = 10L * 1024 * 1024;
+    // the CDS schema email type: this pattern and at most 50 characters
+    private static final Pattern CDS_EMAIL_PATTERN = Pattern.compile("[.a-zA-Z0-9_-]+@[a-zA-Z0-9_-]+([a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]+)+");
+    private static final int CDS_EMAIL_MAX_LENGTH = 50;
     private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
     public static final int CMS4 = 0;
@@ -603,17 +607,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                         String chartNo = demographic.getChartNo();
                         if (StringUtils.filled(chartNo)) demo.setChartNumber(chartNo);
 
-                        String email = demographic.getEmail();
-                        String remainingEmails = "";
-                        if (StringUtils.filled(email)) {
-                            String[] emails = email.split("[,;\\s]+");
-                            if (emails.length > 0) {
-                                demo.setEmail(emails[0].trim());
-                                if (emails.length > 1) {
-                                    remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-                                }
-                            }
-                        }
+                        String remainingEmails = exportEmail(demographic.getEmail(), demo::setEmail, "Patient " + demoNo);
 
                         String existingNote = StringUtils.filled(demo.getNoteAboutPatient()) ? demo.getNoteAboutPatient() + "\n" : "";
                         if (StringUtils.filled(remainingEmails)) {
@@ -761,8 +755,14 @@ public class DemographicExportAction42Action extends ActionSupport {
                                 }
 
 
-                                if (StringUtils.filled(pi.getEmail()) && pi.getEmail().contains("@"))
-                                    preferredPharmacy.setEmailAddress(pi.getEmail());
+                                if (StringUtils.filled(pi.getEmail()) && pi.getEmail().contains("@")) {
+                                    String pharmacyEmail = toCdsEmail(pi.getEmail());
+                                    if (pharmacyEmail != null) {
+                                        preferredPharmacy.setEmailAddress(pharmacyEmail);
+                                    } else {
+                                        exportError.add("Warning! Preferred pharmacy email of Patient " + demoNo + " is not a valid email address, not exported");
+                                    }
+                                }
                                 preferredPharmacy.setName(pi.getName());
 
                             }
@@ -3111,16 +3111,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 exportError.add("Error! No Last Name for contact (" + index + ") for Patient " + demoNo);
             }
 
-            String email = relDemo.getEmail();
-			if (StringUtils.filled(email)) {
-				String[] emails = email.split("[,;\\s]+");
-				if (emails.length > 0) {
-					contact.setEmailAddress(emails[0].trim());
-					if (emails.length > 1) {
-						remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-					}
-				}
-			}
+            remainingEmails = exportEmail(relDemo.getEmail(), contact::setEmailAddress, "contact (" + (index + 1) + ") of Patient " + demoNo);
 
             boolean phoneExtTooLong = false;
             if (phoneNoValid(relDemo.getPhone())) {
@@ -3154,16 +3145,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                     exportError.add("Error! No Last Name for contact (" + index + ") for Patient " + demoNo);
                 }
 
-                String email = c.getEmail();
-				if (StringUtils.filled(email)) {
-					String[] emails = email.split("[,;\\s]+");
-					if (emails.length > 0) {
-						contact.setEmailAddress(emails[0].trim());
-						if (emails.length > 1) {
-							remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-						}
-					}
-				}
+                remainingEmails = exportEmail(c.getEmail(), contact::setEmailAddress, "contact (" + (index + 1) + ") of Patient " + demoNo);
 
                 boolean phoneExtTooLong = false;
                 if (phoneNoValid(c.getPhone())) {
@@ -3315,7 +3297,13 @@ public class DemographicExportAction42Action extends ActionSupport {
             exportError.add("Error! Document \"" + f.getName() + "\" does not exist!");
         } else {
             String contentType = Util.mimeToExt(edoc.getContentType());
-            if (StringUtils.empty(contentType)) contentType = cutExt(edoc.getFileName());
+            if (StringUtils.empty(contentType)) {
+                contentType = cutExt(edoc.getFileName());
+            }
+            if (StringUtils.empty(contentType)) {
+                contentType = "txt";
+                exportError.add("Warning! No File Extension or Version info for Document \"" + edoc.getFileName() + "\" Defaulting to \"txt\"");
+            }
 
             // a document too large to embed is copied next to the patient XML instead
             File separateFile = null;
@@ -3323,7 +3311,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             try {
                 if (isTooLargeToEmbed(f.length())) {
                     String docName = edoc.getDocId() != null ? edoc.getDocId() : String.valueOf(j + 1);
-                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_doc_" + docName + contentType, f, null);
+                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_doc_" + docName + (contentType.startsWith(".") ? "" : ".") + contentType, f, null);
                 } else {
                     b = Files.readAllBytes(f.toPath());
                 }
@@ -3357,15 +3345,13 @@ public class DemographicExportAction42Action extends ActionSupport {
                     addOneEntry(REPORTBINARY);
                 }
 
-                if (StringUtils.empty(contentType))
-                    exportError.add("Error! No File Extension&Version info for Document \"" + edoc.getFileName() + "\"");
                 rpr.setFileExtensionAndVersion(contentType);
 
                 String docClass = edoc.getDocClass();
                 if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
                     rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
                 } else {
-                    exportError.add("Error! No Class Type for Document \"" + edoc.getFileName() + "\"");
+                    exportError.add("Warning! No Known Class Type for Document \"" + edoc.getFileName() + "\"");
                     rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
                 }
                 String docSubClass = edoc.getDocSubClass();
@@ -3412,6 +3398,88 @@ public class DemographicExportAction42Action extends ActionSupport {
                 if (separateFile != null) separateFile.delete();
             }
         }
+    }
+
+    /**
+     * Writes the first email of an email field into a CDS email element, cleaned by
+     * {@link #toCdsEmail(String)}. The other emails are returned for the note. An email that cannot be made
+     * valid is not written, since the patient XML would fail the OMD schema; it is returned for the note too.
+     *
+     * @param email String the email field, may be null
+     * @param setter Consumer&lt;String&gt; sets the CDS email element
+     * @param owner String who the email belongs to, for the export log
+     * @return String the emails that go to the note, empty when none
+     */
+    String exportEmail(String email, Consumer<String> setter, String owner) {
+        if (StringUtils.empty(email)) return "";
+        String[] emails = email.trim().split("[,;\\s]+");
+        if (emails.length == 0 || emails[0].isEmpty()) return "";
+
+        String cdsEmail = toCdsEmail(emails[0]);
+        if (cdsEmail == null) {
+            exportError.add("Warning! Email of " + owner + " is not a valid email address, kept in the note");
+            return String.join(", ", emails);
+        }
+        setter.accept(cdsEmail);
+        return String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
+    }
+
+    /**
+     * Validates an email and rewrites it to the format the OMD schema accepts, or returns null when it cannot.
+     * A domain is cut at its first invalid character, and its last part after the dot is cut at its first
+     * character that is not a letter. The part before @ is never changed, since a changed name would be
+     * another person's address.
+     *
+     * @param email String the email to validate and rewrite
+     * @return String the email the OMD schema accepts, or null
+     */
+    String toCdsEmail(String email) {
+        if (email == null) return null;
+        email = email.trim();
+        if (isCdsEmail(email) && hasLetterTopLevelDomain(email)) return email;
+
+        int atIndex = email.indexOf('@');
+        if (atIndex <= 0) return null;
+        String localPart = email.substring(0, atIndex);
+        String domainPart = email.substring(atIndex + 1);
+
+        // for the domain part, find the first invalid character and truncate there
+        int invalidCharIndex = 0;
+        while (invalidCharIndex < domainPart.length() && isEmailDomainChar(domainPart.charAt(invalidCharIndex))) invalidCharIndex++;
+        domainPart = domainPart.substring(0, invalidCharIndex);
+
+        // the domain ends with letters only after the last dot
+        int lastDotIndex = domainPart.lastIndexOf('.');
+        if (lastDotIndex > 0 && lastDotIndex < domainPart.length() - 1) {
+            int nonLetterIndex = lastDotIndex + 1;
+            while (nonLetterIndex < domainPart.length() && isAsciiLetter(domainPart.charAt(nonLetterIndex))) nonLetterIndex++;
+            domainPart = domainPart.substring(0, nonLetterIndex);
+        }
+
+        String reconstructed = localPart + "@" + domainPart;
+        return isCdsEmail(reconstructed) && hasLetterTopLevelDomain(reconstructed) ? reconstructed : null;
+    }
+
+    private boolean hasLetterTopLevelDomain(String email) {
+        String domainPart = email.substring(email.indexOf('@') + 1);
+        String tld = domainPart.substring(domainPart.lastIndexOf('.') + 1);
+        if (tld.isEmpty()) return false;
+        for (int i = 0; i < tld.length(); i++) {
+            if (!isAsciiLetter(tld.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean isCdsEmail(String email) {
+        return email.length() <= CDS_EMAIL_MAX_LENGTH && CDS_EMAIL_PATTERN.matcher(email).matches();
+    }
+
+    private boolean isEmailDomainChar(char c) {
+        return isAsciiLetter(c) || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+    }
+
+    private boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
     /**
@@ -3767,6 +3835,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             doc = builder.parse(f);
         } catch (Exception e) {
             logger.error("Parse exception", e);
+            exportError.add("XML file is not valid: " + e.getMessage());
             return false;
         }
 
@@ -3775,7 +3844,8 @@ public class DemographicExportAction42Action extends ActionSupport {
         try {
             validator.validate(new DOMSource(doc));
         } catch (Exception e) {
-            logger.error("In file '" + f.getName() + "': " + e.getMessage());
+            logger.error("In file '{}': {}", f.getName(), e.getMessage());
+            exportError.add("XML file is not valid: " + e.getMessage());
             return false;
         }
         return result;

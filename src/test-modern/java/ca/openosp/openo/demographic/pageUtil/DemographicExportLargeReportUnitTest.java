@@ -1,27 +1,13 @@
 package ca.openosp.openo.demographic.pageUtil;
 
-import ca.openosp.openo.casemgmt.service.CaseManagementManager;
-import ca.openosp.openo.commn.dao.DemographicArchiveDao;
-import ca.openosp.openo.commn.dao.DemographicContactDao;
-import ca.openosp.openo.commn.dao.DemographicExtDao;
-import ca.openosp.openo.commn.dao.Hl7TextInfoDao;
-import ca.openosp.openo.commn.dao.Hl7TextMessageDao;
-import ca.openosp.openo.commn.dao.PartialDateDao;
 import ca.openosp.openo.documentManager.EDoc;
-import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentCommentDao;
-import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentDao;
-import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentToDemographicDao;
 import ca.openosp.openo.lab.ca.all.parsers.MessageHandler;
-import ca.openosp.openo.managers.SecurityInfoManager;
-import ca.openosp.openo.test.unit.OpenOUnitTestBase;
 import cds.OmdCdsDocument;
 import cds.PatientRecordDocument.PatientRecord;
 import cds.ReportsDocument.Reports;
 import cdsDt.ReportFormat;
 import cdsDt.ReportMedia;
 import org.apache.commons.codec.binary.Base64;
-import org.apache.struts2.ActionContext;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -32,8 +18,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,40 +32,12 @@ import static org.mockito.Mockito.when;
  * @since 2026-11-25
  */
 @DisplayName("CDS export of large reports")
-class DemographicExportLargeReportUnitTest extends OpenOUnitTestBase {
+class DemographicExportLargeReportUnitTest extends DemographicExportActionUnitTestBase {
 
     private static final int OVER_10_MB = 10 * 1024 * 1024 + 1;
 
     @TempDir
     Path tmpDir;
-
-    private DemographicExportAction42Action action;
-    private PatientRecord patientRec;
-
-    @BeforeEach
-    void setUp() {
-        createAndRegisterMock(DemographicArchiveDao.class);
-        createAndRegisterMock(DemographicContactDao.class);
-        createAndRegisterMock(PartialDateDao.class);
-        createAndRegisterMock(HRMDocumentToDemographicDao.class);
-        createAndRegisterMock(HRMDocumentDao.class);
-        createAndRegisterMock(HRMDocumentCommentDao.class);
-        createAndRegisterMock(CaseManagementManager.class);
-        createAndRegisterMock(Hl7TextInfoDao.class);
-        createAndRegisterMock(Hl7TextMessageDao.class);
-        createAndRegisterMock(DemographicExtDao.class);
-        createAndRegisterMock(SecurityInfoManager.class);
-        ActionContext.of(new HashMap<String, Object>()).bind();
-
-        action = new DemographicExportAction42Action();
-        action.exportError = new ArrayList<String>();
-        patientRec = OmdCdsDocument.Factory.newInstance().addNewOmdCds().addNewPatientRecord();
-    }
-
-    @AfterEach
-    void tearDown() {
-        ActionContext.clear();
-    }
 
     private File writeFile(String name, int size) throws IOException {
         byte[] data = new byte[size];
