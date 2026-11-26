@@ -34,6 +34,10 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +48,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -114,6 +122,8 @@ import ca.openosp.openo.hospitalReportManager.model.HRMDocument;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentComment;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToDemographic;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToProvider;
+import ca.openosp.openo.managers.EformDataManager;
+import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
@@ -199,6 +209,8 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final HRMDocumentDao hrmDocDao = (HRMDocumentDao) SpringUtils.getBean(HRMDocumentDao.class);
     private static final HRMDocumentCommentDao hrmDocCommentDao = (HRMDocumentCommentDao) SpringUtils.getBean(HRMDocumentCommentDao.class);
     private static final CaseManagementManager cmm = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
+    static final EformDataManager eformManager = SpringUtils.getBean(EformDataManager.class);
+    static final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -2249,6 +2261,9 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     }
                                 }
                             }
+
+                            //eForms
+                            exportEformReports(patientRec, loggedInInfo, demoNo, tmpDir);
                         }
 
                         if (exCareElements) {
@@ -3489,6 +3504,120 @@ public class DemographicExportAction42Action extends ActionSupport {
 
     private boolean isAsciiLetter(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /**
+     * Prints every current eForm of the patient to PDF and adds it as a Report. Each PDF is a separate file next
+     * to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    @SuppressWarnings("unchecked")
+    void exportEformReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<Map<String, Object>> eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
+        if (eforms == null || eforms.isEmpty()) return;
+
+        /*
+         * create a PDF from each eForm and collect the
+         * new path for each PDF.
+         */
+        List<Object[]> eformPDFList = new ArrayList<>(); // [eform, exportFile]
+
+        ExecutorService executor = Executors.newFixedThreadPool(
+                Math.min(eforms.size(), Runtime.getRuntime().availableProcessors() * 2));
+
+        List<Future<Object[]>> futures = new ArrayList<>();
+
+        for (Map<String, Object> eform : eforms) {
+            futures.add(executor.submit(() -> {
+                int fdid = (int) eform.get("id");
+                Path eformPDFPath = eformManager.createEformPDF(loggedInInfo, fdid);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", new File(tmpDir));
+                Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                return new Object[]{eform, exportFile};
+            }));
+        }
+        executor.shutdown();
+
+        // check each thread for completion
+        for (Future<Object[]> future : futures) {
+            try {
+                eformPDFList.add(future.get());
+            } catch (ExecutionException e) {
+                logger.error("Failed to generate eForm PDF", e.getCause());
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("Interrupted while generating eForm PDFs", e);
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        // new map for caching redundant provider db calls
+        Map<String, Provider> eformAuthorCache = new HashMap<>();
+
+        // map each eform into the CDS XML as a report
+        for (Object[] result : eformPDFList) {
+            Map<String, Object> eform = (Map<String, Object>) result[0];
+            File exportFile = (File) result[1];
+            int fdid = (int) eform.get("id");
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+            // the CDS report sub class holds at most 60 characters
+            String formName = (String) eform.get("formName");
+            if (StringUtils.filled(formName)) {
+                reports.setSubClass(formName.length() > 60 ? formName.substring(0, 60) : formName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(fdid + "");
+
+            String eformAuthorId = (String) eform.get("providerNo");
+            Provider eformAuthor = null;
+            if (StringUtils.filled(eformAuthorId)) {
+                eformAuthor = eformAuthorCache.computeIfAbsent(eformAuthorId, id -> providerManager.getProvider(loggedInInfo, id));
+            }
+            if (eformAuthor != null) {
+                String eformAuthorFirstName = eformAuthor.getFirstName();
+                String eformAuthorLastName = eformAuthor.getLastName();
+
+                if (StringUtils.filled(eformAuthorFirstName) && StringUtils.filled(eformAuthorLastName)) {
+                    PersonNameSimple author = reports.addNewSourceAuthorPhysician().addNewAuthorName();
+                    author.setFirstName(eformAuthorFirstName);
+                    author.setLastName(eformAuthorLastName);
+                } else {
+                    if (StringUtils.filled(eformAuthorFirstName)) {
+                        reports.addNewSourceAuthorPhysician().setAuthorFreeText(eformAuthorFirstName);
+                    }
+                    if (StringUtils.filled(eformAuthorLastName)) {
+                        reports.addNewSourceAuthorPhysician().setAuthorFreeText(eformAuthorLastName);
+                    }
+                }
+            }
+
+            // the form date and form time are separate columns; combine them in the local time zone
+            java.sql.Date eformRequestDate = (java.sql.Date) eform.get("formDate");
+            java.sql.Time eformRequestTime = (java.sql.Time) eform.get("formTime");
+            if (eformRequestDate != null) {
+                LocalDateTime requestDateTime = eformRequestTime != null
+                        ? LocalDateTime.of(eformRequestDate.toLocalDate(), eformRequestTime.toLocalTime())
+                        : eformRequestDate.toLocalDate().atStartOfDay();
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(Date.from(requestDateTime.atZone(ZoneId.systemDefault()).toInstant())));
+            }
+
+            String subject = (String) eform.get("subject");
+            if (StringUtils.filled(subject)) {
+                reports.setNotes(subject);
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
     }
 
     /**
