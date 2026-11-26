@@ -64,11 +64,13 @@ import ca.openosp.openo.commn.model.CustomFilter;
 import ca.openosp.openo.commn.model.Demographic;
 import ca.openosp.openo.commn.model.DemographicCust;
 import ca.openosp.openo.commn.model.DemographicExt;
+import ca.openosp.openo.commn.model.Drug;
 import ca.openosp.openo.commn.model.Dxresearch;
 import ca.openosp.openo.commn.model.Prevention;
 import ca.openosp.openo.commn.model.Provider;
 import org.apache.commons.lang3.StringUtils;
 import ca.openosp.openo.commn.model.Tickler;
+import ca.openosp.openo.managers.PrescriptionManager;
 import ca.openosp.openo.managers.TicklerManager;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.SpringUtils;
@@ -601,11 +603,11 @@ public class OscarChartPrinter {
     }
 
 
-    public void printRx(String demoNo) throws DocumentException {
-        printRx(demoNo, null);
+    public void printRx(LoggedInInfo loggedInInfo, String demoNo) throws DocumentException {
+        printRx(loggedInInfo, demoNo, null);
     }
 
-    public void printRx(String demoNo, List<CaseManagementNote> cpp) throws DocumentException {
+    public void printRx(LoggedInInfo loggedInInfo, String demoNo, List<CaseManagementNote> cpp) throws DocumentException {
         if (demoNo == null)
             return;
         /*
@@ -614,11 +616,15 @@ public class OscarChartPrinter {
         else
             newPage = true;
         */
-        RxPrescriptionData prescriptData = new RxPrescriptionData();
-        RxPrescriptionData.Prescription[] arr = {};
-        arr = prescriptData.getUniquePrescriptionsByPatient(Integer.parseInt(demoNo));
 
-        if (arr.length == 0) {
+        PrescriptionManager prescriptionManager = SpringUtils.getBean(PrescriptionManager.class);
+        List<Drug> drugList = prescriptionManager.getUniqueDrugsByPatient(loggedInInfo, Integer.parseInt(demoNo));
+
+//        RxPrescriptionData prescriptData = new RxPrescriptionData();
+//        RxPrescriptionData.Prescription[] arr = {};
+//        arr = prescriptData.getUniquePrescriptionsByPatient(Integer.parseInt(demoNo));
+
+        if (drugList == null || drugList.isEmpty()) {
             return;
         }
 
@@ -632,20 +638,16 @@ public class OscarChartPrinter {
 
         Font normal = new Font(bf, FONTSIZE, Font.NORMAL);
 
-
         Font curFont;
-        for (int idx = 0; idx < arr.length; ++idx) {
-            RxPrescriptionData.Prescription drug = arr[idx];
+        for (Drug drug : drugList) {
             p = new Paragraph();
             p.setAlignment(Paragraph.ALIGN_LEFT);
-            if (drug.isCurrent() && !drug.isArchived()) {
-                curFont = normal;
-                phrase = new Phrase(LEADING, "", curFont);
-                phrase.add(formatter.format(drug.getRxDate()) + " - ");
-                phrase.add(drug.getFullOutLine().replaceAll(";", " "));
-                p.add(phrase);
-                document.add(p);
-            }
+            curFont = normal;
+            phrase = new Phrase(LEADING, "", curFont);
+            phrase.add(formatter.format(drug.getRxDate()) + " - ");
+            phrase.add(drug.getFullOutLine().replace(";", " "));
+            p.add(phrase);
+            document.add(p);
         }
 
     }

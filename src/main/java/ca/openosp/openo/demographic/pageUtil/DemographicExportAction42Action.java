@@ -3645,7 +3645,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             if (!allergies.isEmpty()) {
                 printer.printAllergies(allergies);
             }
-            printer.printRx(String.valueOf(demographicNumber));
+            printer.printRx(loggedInInfo, String.valueOf(demographicNumber));
 
             printer.printPreventions();
             printer.printTicklers(loggedInInfo);
