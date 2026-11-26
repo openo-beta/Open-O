@@ -2211,7 +2211,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                                         for (HRMDocumentToProvider hrmDocumentToProvider : hrmDocumentToProviderDao.findByHrmDocumentId(Integer.parseInt(hrmDocumentId))) {
                                             if (hrmDocumentToProvider.getSignedOff() != null && hrmDocumentToProvider.getSignedOff() == 1) {
                                                 ReportReviewed reviewed = rpr.addNewReportReviewed();
-                                                Provider provider = providerDao.getProvider(hrmDocumentToProvider.getProviderNo());
+                                                providerCache.computeIfAbsent(hrmDocumentToProvider.getProviderNo(), id -> providerManager.getProvider(loggedInInfo, id));
+                                                Provider provider = providerCache.get(hrmDocumentToProvider.getProviderNo());
                                                 PersonNameSimple pns = reviewed.addNewName();
                                                 pns.setLastName(provider.getLastName());
                                                 pns.setFirstName(provider.getFirstName());
@@ -2494,7 +2495,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                             expFile += "_" + demoNo;
                             expFile += "_" + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
                             files.add(PathValidationUtils.validatePath(expFile + ".xml", directory));
-                            dirs.add(getProviderName(demographic.getProviderNo()));
+                            dirs.add(getProviderName(loggedInInfo, demographic.getProviderNo()));
                             for (File separateFile : patientSeparateFiles) {
                                 separateFiles.add(separateFile);
                                 separateDirs.add(dirs.get(dirs.size() - 1));
@@ -2549,9 +2550,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                     if (setName != null && !setName.isEmpty() && !setName.equals("-1"))
                         zipName = "export_" + setName.replace(" ", "") + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
                     if (providerNoMRP != null && !providerNoMRP.isEmpty() && !providerNoMRP.equals("-1")) {
-                        ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
-                        Provider p = providerDao.getProvider(providerNoMRP);
-                        String name = p.getFirstName() + "_" + p.getLastName() + "_" + p.getOhipNo();
+                        String name = getProviderName(loggedInInfo, providerNoMRP);
                         zipName = "export_" + name + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
                     }
 //
@@ -3715,12 +3714,14 @@ public class DemographicExportAction42Action extends ActionSupport {
         // so patient forms must be rendered sequentially.
         for (EctFormData.PatientForm patientForm : patientForms) {
             try {
-                Path formPDFPath = formsManager.renderForm(request, response, patientForm);
-                // the form id alone is not unique, each form type has its own table
-                String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
-                File exportFile = PathValidationUtils.validatePath(formFileName, new File(tmpDir));
-                Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                patientFormPDFList.add(new Object[]{patientForm, exportFile});
+                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, response, patientForm);
+                if (formPDFPath != null) {
+                    // the form id alone is not unique, each form type has its own table
+                    String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
+                    File exportFile = PathValidationUtils.validatePath(formFileName, new File(tmpDir));
+                    Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    patientFormPDFList.add(new Object[]{patientForm, exportFile});
+                }
             } catch (Exception e) {
                 logger.error("Failed to generate patient form PDF", e);
                 exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
@@ -4045,19 +4046,17 @@ public class DemographicExportAction42Action extends ActionSupport {
         return dosageMultiple[0].trim();
     }
 
-    private String getProviderName(String providerNo) {
+    private String getProviderName(LoggedInInfo loggedInInfo, String providerNo) {
         if (StringUtils.isNullOrEmpty(providerNo)) {
             return "";
         }
-        ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
-
-        Provider p = providerDao.getProvider(providerNo);
-
-        if (p == null) {
+        providerCache.computeIfAbsent(providerNo, id -> providerManager.getProvider(loggedInInfo, id));
+        Provider provider = providerCache.get(providerNo);
+        if (provider == null) {
             return "";
         }
 
-        return p.getFirstName() + "_" + p.getLastName() + "_" + p.getOhipNo();
+        return provider.getFirstName() + "_" + provider.getLastName() + "_" + provider.getOhipNo();
     }
 
     public Boolean validateExport(File f) {

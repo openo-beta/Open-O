@@ -43,9 +43,10 @@ class DemographicExportPatientFormUnitTest extends DemographicExportActionUnitTe
     void setUpForms() throws Exception {
         reset(DemographicExportAction42Action.formsManager);
         when(DemographicExportAction42Action.formsManager.getEncounterFormsbyDemographicNumber(any(), eq(54), eq(false), eq(false))).thenReturn(forms);
-        when(DemographicExportAction42Action.formsManager.renderForm(any(), any(), any(PatientForm.class))).thenAnswer(call -> {
+        when(DemographicExportAction42Action.formsManager.renderFormAsPDFFromTemplate(any(), any(), any(PatientForm.class))).thenAnswer(call -> {
             PatientForm form = call.getArgument(2);
             if (form.formId == 999) throw new PDFGenerationException("cannot print");
+            if (form.formId == 500) return null;
             return Files.write(Files.createTempFile(tmpDir, "form", ".tmp"), "%PDF-1.4".getBytes());
         });
     }
@@ -78,6 +79,17 @@ class DemographicExportPatientFormUnitTest extends DemographicExportActionUnitTe
         assertThat(report.getSentDateTime().getFullDateTime().get(Calendar.YEAR)).isEqualTo(2026);
         assertThat(report.getEventDateTime().getFullDateTime().get(Calendar.HOUR_OF_DAY)).isEqualTo(12);
         assertThat(action.patientSeparateFiles).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("should leave out a form that has no Jasper template")
+    void shouldLeaveOutForm_whenFormHasNoTemplate() throws Exception {
+        form("Annual", 500, "2026-11-17 00:00", "2026-11-17 12:47");
+
+        action.exportPatientFormReports(patientRec, loggedInInfo, "54", tmpDir.toString());
+
+        assertThat(patientRec.sizeOfReportsArray()).isZero();
+        assertThat(action.patientSeparateFiles).isEmpty();
     }
 
     @Test
