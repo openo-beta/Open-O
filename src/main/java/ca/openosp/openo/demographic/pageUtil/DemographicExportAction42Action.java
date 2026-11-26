@@ -122,7 +122,9 @@ import ca.openosp.openo.hospitalReportManager.model.HRMDocument;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentComment;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToDemographic;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToProvider;
+import ca.openosp.openo.encounter.data.EctFormData;
 import ca.openosp.openo.managers.EformDataManager;
+import ca.openosp.openo.managers.FormsManager;
 import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LoggedInInfo;
@@ -211,6 +213,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final CaseManagementManager cmm = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
     static final EformDataManager eformManager = SpringUtils.getBean(EformDataManager.class);
     static final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
+    static final FormsManager formsManager = SpringUtils.getBean(FormsManager.class);
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -244,6 +247,9 @@ public class DemographicExportAction42Action extends ActionSupport {
     ArrayList<String> exportError = null;
     // separate report files of the patient being exported, moved to the zip list once the patient XML is named
     final ArrayList<File> patientSeparateFiles = new ArrayList<File>();
+
+    // new map for caching redundant provider db calls
+    private final Map<String, Provider> providerCache = new HashMap<>();
     HashMap<String, Integer> entries = new HashMap<String, Integer>();
     OscarProperties oscarProperties = OscarProperties.getInstance();
 
@@ -2264,6 +2270,9 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                             //eForms
                             exportEformReports(patientRec, loggedInInfo, demoNo, tmpDir);
+
+                            //patient forms such as AR and WCB
+                            exportPatientFormReports(patientRec, loggedInInfo, demoNo, tmpDir);
                         }
 
                         if (exCareElements) {
@@ -3556,9 +3565,6 @@ public class DemographicExportAction42Action extends ActionSupport {
             }
         }
 
-        // new map for caching redundant provider db calls
-        Map<String, Provider> eformAuthorCache = new HashMap<>();
-
         // map each eform into the CDS XML as a report
         for (Object[] result : eformPDFList) {
             Map<String, Object> eform = (Map<String, Object>) result[0];
@@ -3579,7 +3585,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             String eformAuthorId = (String) eform.get("providerNo");
             Provider eformAuthor = null;
             if (StringUtils.filled(eformAuthorId)) {
-                eformAuthor = eformAuthorCache.computeIfAbsent(eformAuthorId, id -> providerManager.getProvider(loggedInInfo, id));
+                eformAuthor = providerCache.computeIfAbsent(eformAuthorId, id -> providerManager.getProvider(loggedInInfo, id));
             }
             if (eformAuthor != null) {
                 String eformAuthorFirstName = eformAuthor.getFirstName();
@@ -3612,6 +3618,66 @@ public class DemographicExportAction42Action extends ActionSupport {
             String subject = (String) eform.get("subject");
             if (StringUtils.filled(subject)) {
                 reports.setNotes(subject);
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
+    }
+
+    /**
+     * Prints every patient form (such as AR and WCB) of the patient to PDF and adds it as a Report. Each PDF is a
+     * separate file next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    void exportPatientFormReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<EctFormData.PatientForm> patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
+        if (patientForms == null || patientForms.isEmpty()) return;
+
+        List<Object[]> patientFormPDFList = new ArrayList<>(); // [form, exportFile]
+
+        // HttpServletRequest is not thread-safe for concurrent forward() calls,
+        // so patient forms must be rendered sequentially.
+        for (EctFormData.PatientForm patientForm : patientForms) {
+            try {
+                Path formPDFPath = formsManager.renderForm(request, response, patientForm);
+                // the form id alone is not unique, each form type has its own table
+                String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
+                File exportFile = PathValidationUtils.validatePath(formFileName, new File(tmpDir));
+                Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                patientFormPDFList.add(new Object[]{patientForm, exportFile});
+            } catch (Exception e) {
+                logger.error("Failed to generate patient form PDF", e);
+                exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        // map each form into the CDS XML as a report
+        for (Object[] result : patientFormPDFList) {
+            EctFormData.PatientForm patientForm = (EctFormData.PatientForm) result[0];
+            File exportFile = (File) result[1];
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+            // the CDS report sub class holds at most 60 characters
+            String formName = patientForm.getFormName();
+            if (StringUtils.filled(formName)) {
+                reports.setSubClass(formName.length() > 60 ? formName.substring(0, 60) : formName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(patientForm.getFormId());
+
+            if (patientForm.created != null) {
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(patientForm.created));
+            }
+            if (patientForm.edited != null) {
+                reports.addNewEventDateTime().setFullDateTime(Util.calDateTZD(patientForm.edited));
             }
 
             reports.setFilePath(exportFile.getName());

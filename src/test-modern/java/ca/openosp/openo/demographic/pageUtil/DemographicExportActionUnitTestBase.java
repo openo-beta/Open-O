@@ -11,6 +11,7 @@ import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentCommentDao;
 import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentDao;
 import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentToDemographicDao;
 import ca.openosp.openo.managers.EformDataManager;
+import ca.openosp.openo.managers.FormsManager;
 import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.test.unit.OpenOUnitTestBase;
@@ -48,6 +49,7 @@ abstract class DemographicExportActionUnitTestBase extends OpenOUnitTestBase {
         createAndRegisterMock(DemographicExtDao.class);
         createAndRegisterMock(SecurityInfoManager.class);
         createAndRegisterMock(EformDataManager.class);
+        createAndRegisterMock(FormsManager.class);
         createAndRegisterMock(ProviderManager2.class);
         ActionContext.of(new HashMap<String, Object>()).bind();
 
