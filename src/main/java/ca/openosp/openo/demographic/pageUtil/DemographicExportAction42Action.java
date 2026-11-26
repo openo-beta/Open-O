@@ -123,10 +123,13 @@ import ca.openosp.openo.hospitalReportManager.model.HRMDocumentComment;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToDemographic;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToProvider;
 import ca.openosp.openo.encounter.data.EctFormData;
+import ca.openosp.openo.consultations.ConsultationRequestSearchFilter;
+import ca.openosp.openo.managers.ConsultationManager;
 import ca.openosp.openo.managers.EformDataManager;
 import ca.openosp.openo.managers.FormsManager;
 import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.managers.SecurityInfoManager;
+import ca.openosp.openo.webserv.rest.to.model.ConsultationRequestSearchResult;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.utility.PathValidationUtils;
@@ -214,6 +217,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     static final EformDataManager eformManager = SpringUtils.getBean(EformDataManager.class);
     static final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
     static final FormsManager formsManager = SpringUtils.getBean(FormsManager.class);
+    static final ConsultationManager consultationManager = SpringUtils.getBean(ConsultationManager.class);
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -2271,6 +2275,9 @@ public class DemographicExportAction42Action extends ActionSupport {
                             //eForms
                             exportEformReports(patientRec, loggedInInfo, demoNo, tmpDir);
 
+                            //consultation requests
+                            exportConsultationReports(patientRec, loggedInInfo, demoNo, tmpDir);
+
                             //patient forms such as AR and WCB
                             exportPatientFormReports(patientRec, loggedInInfo, demoNo, tmpDir);
                         }
@@ -3618,6 +3625,69 @@ public class DemographicExportAction42Action extends ActionSupport {
             String subject = (String) eform.get("subject");
             if (StringUtils.filled(subject)) {
                 reports.setNotes(subject);
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
+    }
+
+    /**
+     * Prints every consultation request of the patient to PDF and adds it as a Report. Each PDF is a separate file
+     * next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    void exportConsultationReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<ConsultationRequestSearchResult> consultRequestList = new ArrayList<>();
+        // the search leaves out Completed (4) and Booking Confirmed (5) unless asked for them by status
+        for (Integer status : new Integer[]{null, 4, 5}) {
+            ConsultationRequestSearchFilter filter = new ConsultationRequestSearchFilter();
+            filter.setDemographicNo(Integer.parseInt(demoNo));
+            filter.setStatus(status);
+            int consultationRequestCount = consultationManager.getConsultationCount(filter);
+            if (consultationRequestCount == 0) continue;
+            filter.setNumToReturn(consultationRequestCount);
+            consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
+        }
+
+        List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
+        for (ConsultationRequestSearchResult consultRequest : consultRequestList) {
+            try {
+                Path consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_consult_" + consultRequest.getId() + ".pdf", new File(tmpDir));
+                Files.move(consultationRequestPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                consultationRequestPDFList.add(new Object[]{consultRequest, exportFile});
+            } catch (Exception e) {
+                logger.error("Failed to generate consultation request PDF", e);
+                exportError.add("Error! A consultation request of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        for (Object[] result : consultationRequestPDFList) {
+            ConsultationRequestSearchResult consultationRequest = (ConsultationRequestSearchResult) result[0];
+            File exportFile = (File) result[1];
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.CONSULTANT_REPORT);
+            // the CDS report sub class holds at most 60 characters
+            String serviceName = consultationRequest.getServiceName();
+            if (StringUtils.filled(serviceName)) {
+                reports.setSubClass(serviceName.length() > 60 ? serviceName.substring(0, 60) : serviceName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(consultationRequest.getId() + "");
+
+            if (consultationRequest.getReferralDate() != null) {
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(consultationRequest.getReferralDate()));
+            }
+            if (consultationRequest.getLastFollowUp() != null) {
+                reports.addNewEventDateTime().setFullDateTime(Util.calDateTZD(consultationRequest.getLastFollowUp()));
             }
 
             reports.setFilePath(exportFile.getName());
