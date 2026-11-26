@@ -25,6 +25,7 @@
 package ca.openosp.openo.demographic.pageUtil;
 
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileWriter;
@@ -42,6 +43,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -75,10 +77,13 @@ import org.apache.commons.lang3.time.DateUtils;
 import org.apache.logging.log4j.Logger;
 import org.apache.xmlbeans.XmlOptions;
 import ca.openosp.openo.PMmodule.dao.ProviderDao;
+import ca.openosp.openo.casemgmt.dao.CaseManagementNoteDAO;
+import com.itextpdf.text.DocumentException;
 import ca.openosp.openo.casemgmt.model.CaseManagementIssue;
 import ca.openosp.openo.casemgmt.model.CaseManagementNote;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteExt;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteLink;
+import ca.openosp.openo.casemgmt.print.OscarChartPrinter;
 import ca.openosp.openo.casemgmt.service.CaseManagementManager;
 import ca.openosp.openo.commn.dao.AbstractCodeSystemDao;
 import ca.openosp.openo.commn.dao.ContactDao;
@@ -124,7 +129,9 @@ import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToDemographic;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToProvider;
 import ca.openosp.openo.encounter.data.EctFormData;
 import ca.openosp.openo.consultations.ConsultationRequestSearchFilter;
+import ca.openosp.openo.managers.AllergyManager;
 import ca.openosp.openo.managers.ConsultationManager;
+import ca.openosp.openo.managers.DemographicManager;
 import ca.openosp.openo.managers.EformDataManager;
 import ca.openosp.openo.managers.FormsManager;
 import ca.openosp.openo.managers.ProviderManager2;
@@ -218,6 +225,11 @@ public class DemographicExportAction42Action extends ActionSupport {
     static final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
     static final FormsManager formsManager = SpringUtils.getBean(FormsManager.class);
     static final ConsultationManager consultationManager = SpringUtils.getBean(ConsultationManager.class);
+    static final AllergyManager allergyManager = SpringUtils.getBean(AllergyManager.class);
+    static final DemographicManager demographicManager = SpringUtils.getBean(DemographicManager.class);
+    static final CaseManagementNoteDAO caseManagementNoteDao = SpringUtils.getBean(CaseManagementNoteDAO.class);
+
+    static String[] cppIssues = {"MedHistory", "OMeds", "SocHistory", "FamHistory", "Reminders", "Concerns", "RiskFactors"};
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -244,6 +256,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String RISKFACTOR = "Risk";
     public static final int CMS4 = 0;
     public static final int E2E = 1;
+    public static final int PDF = 2;
 
     private SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
 
@@ -336,6 +349,53 @@ public class DemographicExportAction42Action extends ActionSupport {
         }
 
         switch (template) {
+
+            /*
+             * New PDF output method.
+             * Code written under deadline pressure. Please help clean.
+             */
+            case PDF:
+                exportError = new ArrayList<String>();
+                if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
+                    logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
+                } else {
+                    for (String demoNo : list) {
+                        if (StringUtils.empty(demoNo)) {
+                            exportError.add("Error! No Demographic Number");
+                            continue;
+                        }
+                        Demographic demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
+                        if (demographic == null) {
+                            exportError.add("Error! No Demographic found for " + demoNo);
+                            continue;
+                        }
+
+                        // patient folder
+                        // create patient folder lastname_firstname_hin_dob_demographicNo
+                        String patientFolderName = demographic.getLastName() + "_" +
+                                demographic.getFirstName() + "_" +
+                                demographic.getHin() + "_" +
+                                demographic.getFormattedDob() + "_" +
+                                demographic.getDemographicNo();
+                        // characters not allowed in Windows or Linux file names become "-"
+                        patientFolderName = patientFolderName.replaceAll("[/\\\\:*?\"<>|]", "-");
+                        Path patientFolderPath;
+                        try {
+                            patientFolderPath = PathValidationUtils.validatePath(patientFolderName, new File(tmpDir)).toPath();
+                        } catch (SecurityException e) {
+                            exportError.add("Error! No valid folder name for Patient " + demoNo);
+                            continue;
+                        }
+                        patientFolderPath.toFile().mkdir();
+
+                        echartToPDF(loggedInInfo, demographic, patientFolderPath);
+                        eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms"));
+                        consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests"));
+                        formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms"));
+                    }
+                }
+                break;
+
             case CMS4:
                 if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
                     logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
@@ -3522,6 +3582,115 @@ public class DemographicExportAction42Action extends ActionSupport {
     }
 
     /**
+     * Creates a folder inside the patient's PDF export folder, if it does not exist yet.
+     *
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @param name String the name of the folder to create
+     * @return File the folder
+     */
+    private File createExportSubFolder(Path patientFolderPath, String name) {
+        Path directory = patientFolderPath.resolve(name);
+        if (!Files.isDirectory(directory)) {
+            try {
+                Files.createDirectory(directory);
+            } catch (IOException e) {
+                logger.error("Failed to create export directory: " + directory, e);
+            }
+        }
+        return directory.toFile();
+    }
+
+    /**
+     * Prints the patient's chart (master record, appointments, CPP, allergies, medications, preventions, ticklers,
+     * disease registry, admissions, issues and notes) to echart/&lt;demographicNo&gt;_echart.pdf in the patient folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @throws IOException if the PDF cannot be written
+     */
+    private void echartToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) throws IOException {
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            OscarChartPrinter printer = new OscarChartPrinter(demographic, baos);
+            int demographicNumber = demographic.getDemographicNo();
+            printer.setNewPage(true);
+            printer.printDocHeaderFooter();
+
+            printer.printMasterRecord();
+            printer.setNewPage(true);
+            printer.printAppointmentHistory();
+            printer.setNewPage(true);
+
+            printCppItem(loggedInInfo, printer, "Social History", "SocHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Medical History", "MedHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Ongoing Concerns", "Concerns", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Reminders", "Reminders", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Family History", "FamHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Risk Factors", "RiskFactors", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Other Medications", "OMeds", demographicNumber);
+            printer.setNewPage(true);
+
+            List<Allergy> allergies = allergyManager.getActiveAllergies(loggedInInfo, demographic.getDemographicNo());
+            if (!allergies.isEmpty()) {
+                printer.printAllergies(allergies);
+            }
+            printer.printRx(String.valueOf(demographicNumber));
+
+            printer.printPreventions();
+            printer.printTicklers(loggedInInfo);
+            printer.printDiseaseRegistry();
+
+            printer.printCurrentAdmissions();
+            printer.printPastAdmissions();
+
+            printer.printCurrentIssues();
+
+            List<CaseManagementNote> notes = cmm.getNotes(demographicNumber + "");
+            notes = filterOutCpp(notes);
+            if (!notes.isEmpty()) {
+                printer.printNotes(notes, true);
+            }
+            printer.finish();
+
+            byte[] pdfBytes = baos.toByteArray();
+            File echartDir = createExportSubFolder(patientFolderPath, "echart");
+            Path exportPath = echartDir.toPath().resolve(demographic.getDemographicNo() + "_echart.pdf");
+            Files.write(exportPath, pdfBytes);
+
+        } catch (DocumentException e) {
+            logger.error("Error while converting chart to PDF", e);
+        }
+
+    }
+
+    private List<CaseManagementNote> filterOutCpp(Collection<CaseManagementNote> notes) {
+        List<CaseManagementNote> filteredNotes = new ArrayList<CaseManagementNote>();
+        for (CaseManagementNote note : notes) {
+            boolean skip = false;
+            for (CaseManagementIssue issue : note.getIssues()) {
+                for (int x = 0; x < cppIssues.length; x++) {
+                    if (issue.getIssue().getCode().equals(cppIssues[x])) {
+                        skip = true;
+                    }
+                }
+            }
+            if (!skip) {
+                filteredNotes.add(note);
+            }
+        }
+        return filteredNotes;
+    }
+
+    private void printCppItem(LoggedInInfo loggedInInfo, OscarChartPrinter printer, String header, String issueCode, int demographicNo) throws DocumentException {
+//		Collection<CaseManagementNote> notes = cmm.getNotes(loggedInInfo, demographicNo, new String[] {issueCode});
+        Collection<CaseManagementNote> notes = caseManagementNoteDao.findNotesByDemographicAndIssueCode(demographicNo, new String[]{issueCode});
+        if (!notes.isEmpty()) {
+            printer.printCPPItem(header, notes);
+            printer.printBlankLine();
+        }
+    }
+
+    /**
      * Prints every current eForm of the patient to PDF and adds it as a Report. Each PDF is a separate file next
      * to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
      *
@@ -3532,44 +3701,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      */
     @SuppressWarnings("unchecked")
     void exportEformReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
-        List<Map<String, Object>> eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
-        if (eforms == null || eforms.isEmpty()) return;
-
-        /*
-         * create a PDF from each eForm and collect the
-         * new path for each PDF.
-         */
-        List<Object[]> eformPDFList = new ArrayList<>(); // [eform, exportFile]
-
-        ExecutorService executor = Executors.newFixedThreadPool(
-                Math.min(eforms.size(), Runtime.getRuntime().availableProcessors() * 2));
-
-        List<Future<Object[]>> futures = new ArrayList<>();
-
-        for (Map<String, Object> eform : eforms) {
-            futures.add(executor.submit(() -> {
-                int fdid = (int) eform.get("id");
-                Path eformPDFPath = eformManager.createEformPDF(loggedInInfo, fdid);
-                File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", new File(tmpDir));
-                Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                return new Object[]{eform, exportFile};
-            }));
-        }
-        executor.shutdown();
-
-        // check each thread for completion
-        for (Future<Object[]> future : futures) {
-            try {
-                eformPDFList.add(future.get());
-            } catch (ExecutionException e) {
-                logger.error("Failed to generate eForm PDF", e.getCause());
-                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                logger.error("Interrupted while generating eForm PDFs", e);
-                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
-            }
-        }
+        List<Object[]> eformPDFList = eformToPDF(loggedInInfo, demoNo, new File(tmpDir));
 
         // map each eform into the CDS XML as a report
         for (Object[] result : eformPDFList) {
@@ -3633,6 +3765,56 @@ public class DemographicExportAction42Action extends ActionSupport {
     }
 
     /**
+     * Prints every current eForm of the patient to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {eForm data map, PDF file} pair per printed eForm
+     */
+    List<Object[]> eformToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<Map<String, Object>> eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
+        List<Object[]> eformPDFList = new ArrayList<>(); // [eform, exportFile]
+        if (eforms == null || eforms.isEmpty()) return eformPDFList;
+
+        /*
+         * create a PDF from each eForm and collect the
+         * new path for each PDF.
+         */
+        ExecutorService executor = Executors.newFixedThreadPool(
+                Math.min(eforms.size(), Runtime.getRuntime().availableProcessors() * 2));
+
+        List<Future<Object[]>> futures = new ArrayList<>();
+
+        for (Map<String, Object> eform : eforms) {
+            futures.add(executor.submit(() -> {
+                int fdid = (int) eform.get("id");
+                Path eformPDFPath = eformManager.createEformPDF(loggedInInfo, fdid);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", directory);
+                Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                return new Object[]{eform, exportFile};
+            }));
+        }
+        executor.shutdown();
+
+        // check each thread for completion
+        for (Future<Object[]> future : futures) {
+            try {
+                eformPDFList.add(future.get());
+            } catch (ExecutionException e) {
+                logger.error("Failed to generate eForm PDF", e.getCause());
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("Interrupted while generating eForm PDFs", e);
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return eformPDFList;
+    }
+
+    /**
      * Prints every consultation request of the patient to PDF and adds it as a Report. Each PDF is a separate file
      * next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
      *
@@ -3642,30 +3824,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @param tmpDir String the export folder
      */
     void exportConsultationReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
-        List<ConsultationRequestSearchResult> consultRequestList = new ArrayList<>();
-        // the search leaves out Completed (4) and Booking Confirmed (5) unless asked for them by status
-        for (Integer status : new Integer[]{null, 4, 5}) {
-            ConsultationRequestSearchFilter filter = new ConsultationRequestSearchFilter();
-            filter.setDemographicNo(Integer.parseInt(demoNo));
-            filter.setStatus(status);
-            int consultationRequestCount = consultationManager.getConsultationCount(filter);
-            if (consultationRequestCount == 0) continue;
-            filter.setNumToReturn(consultationRequestCount);
-            consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
-        }
-
-        List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
-        for (ConsultationRequestSearchResult consultRequest : consultRequestList) {
-            try {
-                Path consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
-                File exportFile = PathValidationUtils.validatePath(demoNo + "_consult_" + consultRequest.getId() + ".pdf", new File(tmpDir));
-                Files.move(consultationRequestPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                consultationRequestPDFList.add(new Object[]{consultRequest, exportFile});
-            } catch (Exception e) {
-                logger.error("Failed to generate consultation request PDF", e);
-                exportError.add("Error! A consultation request of Patient " + demoNo + " could not be printed to PDF, not exported");
-            }
-        }
+        List<Object[]> consultationRequestPDFList = consultRequestToPDF(loggedInInfo, demoNo, new File(tmpDir));
 
         for (Object[] result : consultationRequestPDFList) {
             ConsultationRequestSearchResult consultationRequest = (ConsultationRequestSearchResult) result[0];
@@ -3696,6 +3855,43 @@ public class DemographicExportAction42Action extends ActionSupport {
     }
 
     /**
+     * Prints every consultation request of the patient (all statuses except 7) to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {consultation request, PDF file} pair per printed consultation
+     */
+    List<Object[]> consultRequestToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<ConsultationRequestSearchResult> consultRequestList = new ArrayList<>();
+        // the search leaves out Completed (4) and Booking Confirmed (5) unless asked for them by status
+        for (Integer status : new Integer[]{null, 4, 5}) {
+            ConsultationRequestSearchFilter filter = new ConsultationRequestSearchFilter();
+            filter.setDemographicNo(Integer.parseInt(demoNo));
+            filter.setStatus(status);
+            int consultationRequestCount = consultationManager.getConsultationCount(filter);
+            if (consultationRequestCount == 0) continue;
+            filter.setNumToReturn(consultationRequestCount);
+            consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
+        }
+
+        List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
+        for (ConsultationRequestSearchResult consultRequest : consultRequestList) {
+            try {
+                Path consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_consult_" + consultRequest.getId() + ".pdf", directory);
+                Files.move(consultationRequestPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                consultationRequestPDFList.add(new Object[]{consultRequest, exportFile});
+            } catch (Exception e) {
+                logger.error("Failed to generate consultation request PDF", e);
+                exportError.add("Error! A consultation request of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return consultationRequestPDFList;
+    }
+
+    /**
      * Prints every patient form (such as AR and WCB) of the patient to PDF and adds it as a Report. Each PDF is a
      * separate file next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
      *
@@ -3705,28 +3901,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @param tmpDir String the export folder
      */
     void exportPatientFormReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
-        List<EctFormData.PatientForm> patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
-        if (patientForms == null || patientForms.isEmpty()) return;
-
-        List<Object[]> patientFormPDFList = new ArrayList<>(); // [form, exportFile]
-
-        // HttpServletRequest is not thread-safe for concurrent forward() calls,
-        // so patient forms must be rendered sequentially.
-        for (EctFormData.PatientForm patientForm : patientForms) {
-            try {
-                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, response, patientForm);
-                if (formPDFPath != null) {
-                    // the form id alone is not unique, each form type has its own table
-                    String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
-                    File exportFile = PathValidationUtils.validatePath(formFileName, new File(tmpDir));
-                    Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    patientFormPDFList.add(new Object[]{patientForm, exportFile});
-                }
-            } catch (Exception e) {
-                logger.error("Failed to generate patient form PDF", e);
-                exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
-            }
-        }
+        List<Object[]> patientFormPDFList = formsToPDF(loggedInInfo, demoNo, new File(tmpDir));
 
         // map each form into the CDS XML as a report
         for (Object[] result : patientFormPDFList) {
@@ -3755,6 +3930,40 @@ public class DemographicExportAction42Action extends ActionSupport {
             patientSeparateFiles.add(exportFile);
             addOneEntry(REPORTBINARY);
         }
+    }
+
+    /**
+     * Prints every patient form that has a Jasper template to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {patient form, PDF file} pair per printed form
+     */
+    List<Object[]> formsToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<EctFormData.PatientForm> patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
+        List<Object[]> patientFormPDFList = new ArrayList<>(); // [form, exportFile]
+        if (patientForms == null || patientForms.isEmpty()) return patientFormPDFList;
+
+        // HttpServletRequest is not thread-safe for concurrent forward() calls,
+        // so patient forms must be rendered sequentially.
+        for (EctFormData.PatientForm patientForm : patientForms) {
+            try {
+                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, response, patientForm);
+                if (formPDFPath != null) {
+                    // the form id alone is not unique, each form type has its own table
+                    String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
+                    File exportFile = PathValidationUtils.validatePath(formFileName, directory);
+                    Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    patientFormPDFList.add(new Object[]{patientForm, exportFile});
+                }
+            } catch (Exception e) {
+                logger.error("Failed to generate patient form PDF", e);
+                exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return patientFormPDFList;
     }
 
     /**

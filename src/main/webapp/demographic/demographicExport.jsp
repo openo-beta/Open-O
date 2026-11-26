@@ -470,6 +470,7 @@
                     <option
                             value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.CMS4)).toString()))%>">EMR DM 5.0</option>
                     <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.E2E)).toString()))%>">E2E</option>
+                    <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.PDF)).toString()))%>">PDF</option>
                 </select>
 
                 <br>
