@@ -1553,10 +1553,10 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     exportError.add("Error! No matching type for Immunization " + prevMap.get("type") + " for Patient " + demoNo + " (" + (cnt) + ")");
                                 }
 
-                                if (StringUtils.filled((String) extraData.get("name")))
+                                if (StringUtils.filled((String) extraData.get("name"))) {
                                     immu.setImmunizationName((String) extraData.get("name"));
-                                else {
-                                    exportError.add("Error! No Name for Immunization " + prevType + " for Patient " + demoNo + " (" + (cnt) + ")");
+                                } else {
+                                    exportError.add("Warning! Name for immunization not defined " + prevType + " for Patient " + demoNo + " (" + (cnt) + ")");
                                     if (StringUtils.filled(prevType)) {
                                         immu.setImmunizationName(prevType);
                                         imSummary = Util.addSummary("Immunization Name", prevType);
@@ -3390,7 +3390,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
                     rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
                 } else {
-                    exportError.add("Warning! No Known Class Type for Document \"" + edoc.getFileName() + "\"");
+//                    exportError.add("Warning! No Known Class Type for Document \"" + edoc.getFileName() + "\"");
                     rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
                 }
                 String docSubClass = edoc.getDocSubClass();
