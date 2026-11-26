@@ -14,6 +14,7 @@ import ca.openosp.openo.casemgmt.dao.CaseManagementNoteDAO;
 import ca.openosp.openo.managers.AllergyManager;
 import ca.openosp.openo.managers.ConsultationManager;
 import ca.openosp.openo.managers.DemographicManager;
+import ca.openosp.openo.managers.LabManager;
 import ca.openosp.openo.managers.EformDataManager;
 import ca.openosp.openo.managers.FormsManager;
 import ca.openosp.openo.managers.ProviderManager2;
@@ -58,6 +59,7 @@ abstract class DemographicExportActionUnitTestBase extends OpenOUnitTestBase {
         createAndRegisterMock(AllergyManager.class);
         createAndRegisterMock(DemographicManager.class);
         createAndRegisterMock(CaseManagementNoteDAO.class);
+        createAndRegisterMock(LabManager.class);
         createAndRegisterMock(ProviderManager2.class);
         ActionContext.of(new HashMap<String, Object>()).bind();
 

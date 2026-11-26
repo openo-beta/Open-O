@@ -31,11 +31,13 @@ import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -47,6 +49,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +134,7 @@ import ca.openosp.openo.encounter.data.EctFormData;
 import ca.openosp.openo.consultations.ConsultationRequestSearchFilter;
 import ca.openosp.openo.managers.AllergyManager;
 import ca.openosp.openo.managers.ConsultationManager;
+import ca.openosp.openo.managers.LabManager;
 import ca.openosp.openo.managers.DemographicManager;
 import ca.openosp.openo.managers.EformDataManager;
 import ca.openosp.openo.managers.FormsManager;
@@ -187,6 +191,7 @@ import ca.openosp.openo.demographic.data.DemographicData;
 import ca.openosp.openo.demographic.data.DemographicRelationship;
 import ca.openosp.openo.encounter.oscarMeasurements.data.ImportExportMeasurements;
 import ca.openosp.openo.encounter.oscarMeasurements.data.Measurements;
+import ca.openosp.openo.lab.ca.all.pageUtil.LabPDFCreator;
 import ca.openosp.openo.lab.ca.all.parsers.Factory;
 import ca.openosp.openo.lab.ca.all.parsers.MessageHandler;
 import ca.openosp.openo.lab.ca.all.upload.ProviderLabRouting;
@@ -228,6 +233,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     static final AllergyManager allergyManager = SpringUtils.getBean(AllergyManager.class);
     static final DemographicManager demographicManager = SpringUtils.getBean(DemographicManager.class);
     static final CaseManagementNoteDAO caseManagementNoteDao = SpringUtils.getBean(CaseManagementNoteDAO.class);
+    static final LabManager labManager = SpringUtils.getBean(LabManager.class);
 
     static String[] cppIssues = {"MedHistory", "OMeds", "SocHistory", "FamHistory", "Reminders", "Concerns", "RiskFactors"};
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
@@ -392,6 +398,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                         eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo));
                         consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo));
                         formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo));
+                        copyPDFDocuments(loggedInInfo, demographic, patientFolderPath);
+                        labsToPDF(loggedInInfo, demographic, patientFolderPath);
                     }
                 }
                 break;
@@ -3605,7 +3613,7 @@ public class DemographicExportAction42Action extends ActionSupport {
 
     /**
      * Prints the patient's chart (master record, appointments, CPP, allergies, medications, preventions, ticklers,
-     * disease registry, admissions, issues and notes) to echart/&lt;demographicNo&gt;_echart.pdf in the patient folder.
+     * disease registry, admissions, issues and notes) to &lt;demographicNo&gt;_echart.pdf in the patient folder.
      *
      * @param loggedInInfo LoggedInInfo the user running the export
      * @param demographic Demographic the patient
@@ -3656,14 +3664,79 @@ public class DemographicExportAction42Action extends ActionSupport {
             printer.finish();
 
             byte[] pdfBytes = baos.toByteArray();
-            File echartDir = createExportSubFolder(patientFolderPath, "echart", String.valueOf(demographic.getDemographicNo()));
-            Path exportPath = echartDir.toPath().resolve(demographic.getDemographicNo() + "_echart.pdf");
+            Path exportPath = patientFolderPath.resolve(demographic.getDemographicNo() + "_echart.pdf");
             Files.write(exportPath, pdfBytes);
 
         } catch (DocumentException e) {
             logger.error("Error while converting chart to PDF", e);
         }
 
+    }
+
+    /**
+     * Prints each lab of the patient to labs/ in the patient's PDF export folder, one PDF per accession number.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @return LinkedHashMap&lt;String, Hl7TextInfo&gt; the printed labs by accession number
+     */
+    private LinkedHashMap<String, Hl7TextInfo> labsToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) {
+        String demoNo = String.valueOf(demographic.getDemographicNo());
+        List<Hl7TextInfo> labResults = labManager.getHl7TextInfo(loggedInInfo, demographic.getDemographicNo());
+        LinkedHashMap<String, Hl7TextInfo> accessionMap = new LinkedHashMap<>();
+        for (Hl7TextInfo hl7TextInfo : labResults) {
+            if (hl7TextInfo.getAccessionNumber() == null || hl7TextInfo.getAccessionNumber().equals("")) {
+                // labs without an accession number each keep their own entry
+                accessionMap.put("noAccessionNum_" + hl7TextInfo.getLabNumber(), hl7TextInfo);
+            } else {
+                if (!accessionMap.containsKey(hl7TextInfo.getAccessionNumber())) accessionMap.put(hl7TextInfo.getAccessionNumber(), hl7TextInfo);
+            }
+        }
+        if (accessionMap.isEmpty()) return accessionMap;
+
+        File labDirectory = createExportSubFolder(patientFolderPath, "labs", demoNo);
+        for (Map.Entry<String, Hl7TextInfo> entry : accessionMap.entrySet()) {
+            Hl7TextInfo result = entry.getValue();
+            String labFileName = (demographic.getLastName() + "_" + demographic.getFirstName() + "_" + demographic.getHin() + "_" + demographic.getDemographicNo() + "_" + demographic.getFormattedDob() + "_" + entry.getKey() + ".pdf")
+                    .replaceAll("[/\\\\:*?\"<>|]", "-");
+            try (OutputStream fos = Files.newOutputStream(PathValidationUtils.validatePath(labFileName, labDirectory).toPath())) {
+                LabPDFCreator pdfCreator = new LabPDFCreator(fos, result.getLabNumber() + "", loggedInInfo.getLoggedInProviderNo());
+                pdfCreator.printPdf();
+            } catch (Exception e) {
+                logger.error("Failed to print lab " + result.getLabNumber() + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
+                exportError.add("Error! A lab of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+        return accessionMap;
+    }
+
+    /**
+     * Copies each document of the patient to documents/ in the patient's PDF export folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @return List&lt;EDoc&gt; the documents of the patient
+     * @throws IOException if a document cannot be copied
+     */
+    private List<EDoc> copyPDFDocuments(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) throws IOException {
+        ArrayList<EDoc> edoc_list = EDocUtil.listDemoDocs(loggedInInfo, demographic.getDemographicNo() + "");
+        for (EDoc edoc : edoc_list) {
+            // fetch document, copy to new document directory
+            Path documentDirectory = createExportSubFolder(patientFolderPath, "documents", String.valueOf(demographic.getDemographicNo())).toPath();
+            if (edoc.getFilePath() == null) {
+                exportError.add("Error! Document file path does not exist! " + edoc.getFileName());
+            } else {
+                Path filePath = Paths.get(edoc.getFilePath());
+                if (Files.exists(filePath)) {
+                    Files.copy(filePath, documentDirectory.resolve(filePath.getFileName()));
+                } else {
+                    exportError.add("Error! Document \"" + filePath.getFileName() + "\" does not exist!");
+                }
+            }
+        }
+        return edoc_list;
     }
 
     private List<CaseManagementNote> filterOutCpp(Collection<CaseManagementNote> notes) {
