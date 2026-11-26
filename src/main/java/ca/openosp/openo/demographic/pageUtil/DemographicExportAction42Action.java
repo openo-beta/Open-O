@@ -389,9 +389,9 @@ public class DemographicExportAction42Action extends ActionSupport {
                         patientFolderPath.toFile().mkdir();
 
                         echartToPDF(loggedInInfo, demographic, patientFolderPath);
-                        eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms"));
-                        consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests"));
-                        formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms"));
+                        eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo));
+                        consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo));
+                        formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo));
                     }
                 }
                 break;
@@ -3586,15 +3586,18 @@ public class DemographicExportAction42Action extends ActionSupport {
      *
      * @param patientFolderPath Path the patient's PDF export folder
      * @param name String the name of the folder to create
+     * @param demoNo String the patient number, for the log
      * @return File the folder
      */
-    private File createExportSubFolder(Path patientFolderPath, String name) {
+    private File createExportSubFolder(Path patientFolderPath, String name, String demoNo) {
         Path directory = patientFolderPath.resolve(name);
         if (!Files.isDirectory(directory)) {
             try {
                 Files.createDirectory(directory);
             } catch (IOException e) {
-                logger.error("Failed to create export directory: " + directory, e);
+                // the folder path holds the patient's name and health number, so neither the path nor the
+                // exception (its message repeats the path) is logged, only the folder name and the error type
+                logger.error("Failed to create export directory " + name + " for patient " + demoNo + ": " + e.getClass().getSimpleName());
             }
         }
         return directory.toFile();
@@ -3653,7 +3656,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             printer.finish();
 
             byte[] pdfBytes = baos.toByteArray();
-            File echartDir = createExportSubFolder(patientFolderPath, "echart");
+            File echartDir = createExportSubFolder(patientFolderPath, "echart", String.valueOf(demographic.getDemographicNo()));
             Path exportPath = echartDir.toPath().resolve(demographic.getDemographicNo() + "_echart.pdf");
             Files.write(exportPath, pdfBytes);
 
