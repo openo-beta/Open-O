@@ -2298,7 +2298,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     height.setHeight(meas.getDataField());
                                     height.setHeightUnit(cdsDt.Height.HeightUnit.CM);
                                     addOneEntry(CAREELEMENTS);
-                                } else if (meas.getType().equals("WT") && meas.getMeasuringInstruction().equalsIgnoreCase("in kg")) { //Weight in kg
+                                } else if (meas.getType().equals("WT") && meas.getMeasuringInstruction().startsWith("in kg")) { //Weight in kg
                                     cdsDt.Weight weight = careElm.addNewWeight();
                                     weight.setDate(Util.calDate(meas.getDateObserved()));
                                     if (meas.getDateObserved() == null) {
