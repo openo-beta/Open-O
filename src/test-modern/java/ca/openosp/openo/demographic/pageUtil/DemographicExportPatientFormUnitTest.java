@@ -43,8 +43,8 @@ class DemographicExportPatientFormUnitTest extends DemographicExportActionUnitTe
     void setUpForms() throws Exception {
         reset(DemographicExportAction42Action.formsManager);
         when(DemographicExportAction42Action.formsManager.getEncounterFormsbyDemographicNumber(any(), eq(54), eq(false), eq(false))).thenReturn(forms);
-        when(DemographicExportAction42Action.formsManager.renderFormAsPDFFromTemplate(any(), any(), any(PatientForm.class))).thenAnswer(call -> {
-            PatientForm form = call.getArgument(2);
+        when(DemographicExportAction42Action.formsManager.renderFormAsPDFFromTemplate(any(), any(PatientForm.class))).thenAnswer(call -> {
+            PatientForm form = call.getArgument(1);
             if (form.formId == 999) throw new PDFGenerationException("cannot print");
             if (form.formId == 500) return null;
             return Files.write(Files.createTempFile(tmpDir, "form", ".tmp"), "%PDF-1.4".getBytes());

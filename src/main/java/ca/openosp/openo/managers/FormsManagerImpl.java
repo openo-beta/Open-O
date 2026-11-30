@@ -339,7 +339,7 @@ public class FormsManagerImpl implements FormsManager {
     }
 
     @Override
-    public Path renderFormAsPDFFromTemplate(HttpServletRequest request, HttpServletResponse response, PatientForm form) throws PDFGenerationException {
+    public Path renderFormAsPDFFromTemplate(HttpServletRequest request, PatientForm form) throws PDFGenerationException {
         LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
         String formName = form.getFormName();
 

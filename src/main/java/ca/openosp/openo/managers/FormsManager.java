@@ -70,12 +70,11 @@ public interface FormsManager {
      * Prints a patient form to PDF from its Jasper template. Only BCAR2020, Rourke2017 and Rourke2020 have one.
      *
      * @param request HttpServletRequest the current request, used to read the logged in user
-     * @param response HttpServletResponse the current response
      * @param form EctFormData.PatientForm the form to print
      * @return Path the temporary PDF file, or null when the form has no Jasper template
      * @throws PDFGenerationException if the PDF cannot be created
      */
-    Path renderFormAsPDFFromTemplate(HttpServletRequest request, HttpServletResponse response, EctFormData.PatientForm form) throws PDFGenerationException;
+    Path renderFormAsPDFFromTemplate(HttpServletRequest request, EctFormData.PatientForm form) throws PDFGenerationException;
 
     public PatientForm getFormById(LoggedInInfo loggedInInfo, Integer formId, Integer demographicNo);
 }

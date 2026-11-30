@@ -392,7 +392,14 @@ public class DemographicExportAction42Action extends ActionSupport {
                             exportError.add("Error! No valid folder name for Patient " + demoNo);
                             continue;
                         }
-                        patientFolderPath.toFile().mkdir();
+                        try {
+                            Files.createDirectories(patientFolderPath);
+                        } catch (IOException e) {
+                            // the folder path holds the patient's name and health number, so only the patient number and the error type are logged
+                            logger.error("Failed to create the PDF export folder for patient " + demoNo + ": " + e.getClass().getSimpleName());
+                            exportError.add("Error! Could not create the export folder for Patient " + demoNo);
+                            continue;
+                        }
 
                         echartToPDF(loggedInInfo, demographic, patientFolderPath);
                         eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo));
@@ -4025,7 +4032,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         // so patient forms must be rendered sequentially.
         for (EctFormData.PatientForm patientForm : patientForms) {
             try {
-                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, response, patientForm);
+                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, patientForm);
                 if (formPDFPath != null) {
                     // the form id alone is not unique, each form type has its own table
                     String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
