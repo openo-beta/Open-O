@@ -57,6 +57,7 @@ import cds.ReportsDocument.Reports.ReportReviewed;
 import cds.ReportsDocument.Reports.SourceAuthorPhysician;
 import cds.RiskFactorsDocument.RiskFactors;
 import cdsDt.*;
+import org.w3c.dom.Document;
 import cdsDt.DiabetesComplicationScreening.ExamCode;
 import cdsDt.DiabetesMotivationalCounselling.CounsellingPerformed;
 import cdsDt.PersonNameStandard.LegalName;
@@ -123,8 +124,14 @@ import ca.openosp.openo.util.UtilDateUtilities;
 import javax.servlet.ServletContext;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.validation.Schema;
+import javax.xml.validation.SchemaFactory;
 import java.awt.*;
 import java.io.*;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -176,22 +183,22 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     OscarProperties oscarProperties = OscarProperties.getInstance();
     List<String> importErrors = new ArrayList<String>();
 
-    ProgramManager programManager = (ProgramManager) SpringUtils.getBean(ProgramManager.class);
-    AdmissionManager admissionManager = (AdmissionManager) SpringUtils.getBean(AdmissionManager.class);
-    AdmissionDao admissionDao = (AdmissionDao) SpringUtils.getBean(AdmissionDao.class);
-    CaseManagementManager caseManagementManager = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
-    DrugDao drugDao = (DrugDao) SpringUtils.getBean(DrugDao.class);
-    DrugReasonDao drugReasonDao = (DrugReasonDao) SpringUtils.getBean(DrugReasonDao.class);
-    DemographicArchiveDao demoArchiveDao = (DemographicArchiveDao) SpringUtils.getBean(DemographicArchiveDao.class);
-    ProviderDataDao providerDataDao = (ProviderDataDao) SpringUtils.getBean(ProviderDataDao.class);
-    PartialDateDao partialDateDao = (PartialDateDao) SpringUtils.getBean(PartialDateDao.class);
-    DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
-    OscarAppointmentDao appointmentDao = (OscarAppointmentDao) SpringUtils.getBean(OscarAppointmentDao.class);
+    ProgramManager programManager = SpringUtils.getBean(ProgramManager.class);
+    AdmissionManager admissionManager = SpringUtils.getBean(AdmissionManager.class);
+    AdmissionDao admissionDao = SpringUtils.getBean(AdmissionDao.class);
+    CaseManagementManager caseManagementManager = SpringUtils.getBean(CaseManagementManager.class);
+    DrugDao drugDao = SpringUtils.getBean(DrugDao.class);
+    DrugReasonDao drugReasonDao = SpringUtils.getBean(DrugReasonDao.class);
+    DemographicArchiveDao demoArchiveDao = SpringUtils.getBean(DemographicArchiveDao.class);
+    ProviderDataDao providerDataDao = SpringUtils.getBean(ProviderDataDao.class);
+    PartialDateDao partialDateDao = SpringUtils.getBean(PartialDateDao.class);
+    DemographicExtDao demographicExtDao = SpringUtils.getBean(DemographicExtDao.class);
+    OscarAppointmentDao appointmentDao = SpringUtils.getBean(OscarAppointmentDao.class);
     PatientLabRoutingDao patientLabRoutingDao = SpringUtils.getBean(PatientLabRoutingDao.class);
     ProviderLabRoutingDao providerLabRoutingDao = SpringUtils.getBean(ProviderLabRoutingDao.class);
     MeasurementsExtDao measurementsExtDao = SpringUtils.getBean(MeasurementsExtDao.class);
     IssueDAO issueDao = SpringUtils.getBean(IssueDAO.class);
-    DemographicContactDao contactDao = (DemographicContactDao) SpringUtils.getBean(DemographicContactDao.class);
+    DemographicContactDao contactDao = SpringUtils.getBean(DemographicContactDao.class);
 
     private final NioFileManager nioFileManager = SpringUtils.getBean(NioFileManager.class);
 
@@ -376,6 +383,18 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             this.logs = Collections.unmodifiableList(logs);
             this.importLogPath = importLogPath;
         }
+
+        public List<String> getWarnings() {
+            return warnings;
+        }
+
+        public List<String[]> getLogs() {
+            return logs;
+        }
+
+        public String getImportLogPath() {
+            return importLogPath;
+        }
     }
 
     /**
@@ -438,7 +457,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             logs.add(logResult);
         }
 
-        File importLog = makeImportLog(logs, inputPath.toAbsolutePath().getParent().toString());
+        /*
+         * a new import log gets generated into the root of the temporary directory.
+         * It gets offered as a download to the end user.
+         */
+        File importLog = makeImportLog(logs, Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString());
         return new ImportResult(warnings, logs, importLog.getPath());
     }
 
@@ -750,7 +773,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             String[] result = importXML(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, student, p, courseId, cleanFile);
             logs.addAll(convertLog(result));
         }
-        return logs.toArray(new String[logs.size()]);
+        return logs.toArray(new String[0]);
     }
 
     private List<String> convertLog(String[] logs) {
@@ -772,18 +795,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         OmdCdsDocument.OmdCds omdCds = null;
         try {
             XmlOptions opts = new XmlOptions();
-            List c = new ArrayList();
-
-            opts.setErrorListener(c);
+            opts.setErrorListener(new ArrayList());
             opts.setDocumentType(OmdCdsDocument.Factory.newInstance().schemaType());
             omdCds = OmdCdsDocument.Factory.parse(xmlF, opts).getOmdCds();
 
             omdCds.validate(opts);
 
 
-        } catch (IOException ex) {
-            logger.error("Error", ex);
-        } catch (XmlException ex) {
+        } catch (IOException | XmlException ex) {
             logger.error("Error", ex);
         }
         PatientRecord patientRec = omdCds.getPatientRecord();
@@ -960,7 +979,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
 
-    private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId, boolean cleanFile) throws SQLException, Exception {
+    private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId, boolean cleanFile) throws Exception {
         ArrayList<String> err_demo = new ArrayList<String>(); //errors: duplicate demographics
         ArrayList<String> err_data = new ArrayList<String>(); //errors: discrete data
         ArrayList<String> err_summ = new ArrayList<String>(); //errors: summary
@@ -974,21 +993,36 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             logger.debug("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
         }
 
+        // build patient record and validate
         File xmlF = new File(xmlFile);
-        PatientRecord patientRec = null;
+        PatientRecord patientRec;
         try {
-            XmlOptions opts = new XmlOptions();
-            List c = new ArrayList();
 
-            opts.setErrorListener(c);
+            Document xmlDoc = validateImport(xmlF, err_data);
+            if (xmlDoc == null) {
+                /*
+                 * invalid xml, log and continue anyway.
+                 * Some validation could be too picky
+                 */
+                // a file the parser refuses (not well formed, or with a DOCTYPE) cannot be read at all, so it is skipped here
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
+            }
+
+            XmlOptions opts = new XmlOptions();
+            opts.setErrorListener(new ArrayList());
             opts.setDocumentType(OmdCdsDocument.Factory.newInstance().schemaType());
-            OmdCdsDocument.OmdCds omdCds = OmdCdsDocument.Factory.parse(xmlF, opts).getOmdCds();
+            OmdCdsDocument.OmdCds omdCds = OmdCdsDocument.Factory.parse(xmlDoc, opts).getOmdCds();
             omdCds.validate(opts);
             patientRec = omdCds.getPatientRecord();
-        } catch (IOException ex) {
-            logger.error("Error", ex);
-        } catch (XmlException ex) {
-            logger.error("Error", ex);
+        } catch (Exception ex) {
+            // the file name can hold the patient's name, so only the error type is logged
+            logger.error("Error parsing an import XML file: " + ex.getClass().getSimpleName());
+            err_othe.add("XML file could not be parsed: " + xmlF.getName() + ": " + ex.getMessage());
+            /*
+             * any exception resulting from failure to parse XML file. Return and continue to the next file.
+             * This file will be skipped and the next file will be processed.
+             */
+            return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
         }
 
         //DEMOGRAPHICS
@@ -1081,14 +1115,18 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             hc_renew_date = getCalDate(healthCard.getExpirydate());
         }
 
-        //Check duplicate
+        //TODO use the existing demographic data to complete the rest of the import.
         DemographicData dd = new DemographicData();
         ArrayList<Demographic> demodup = null;
-        if (StringUtils.filled(hin)) demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
-        else demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
-        if (demodup.size() > 0) {
+        if (StringUtils.filled(hin)) {
+            demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
+        }
+        else {
+            demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
+        }
+        if (! demodup.isEmpty()) {
             err_data.clear();
-            err_demo.add("Error! Patient " + patientName + " already exist! Not imported.");
+            err_demo.add("Warning! Patient " + patientName + " already exist! Not imported.");
             return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
         }
 
@@ -2409,20 +2447,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 drug.setPosition(0);
 
                 //use drugref to add more info to the record
-                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
-                    try {
-                        RxDrugData rxDrugData = new RxDrugData();
-                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
-                        if (dm != null) {
-                            drug.setAtc(dm.getAtc());
-	                    		if(dm.drugId != null) {
-	                    			drug.setGcnSeqNo(dm.drugId + "");
-                            }
-                        }
-                    } catch (Exception e) {
-                        logger.warn("Error looking up DIN");
-                    }
-                }
+//                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
+//                    try {
+//                        RxDrugData rxDrugData = new RxDrugData();
+//                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
+//                        if (dm != null) {
+//                            drug.setAtc(dm.getAtc());
+//	                    		if(dm.drugId != null) {
+//	                    			drug.setGcnSeqNo(dm.drugId + "");
+//                            }
+//                        }
+//                    } catch (Exception e) {
+//                        logger.warn("Error looking up DIN");
+//                    }
+//                }
 
 
                 drugDao.persist(drug);
@@ -2682,10 +2720,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             //REPORTS RECEIVED
 
-            HRMDocumentDao hrmDocDao = (HRMDocumentDao) SpringUtils.getBean(HRMDocumentDao.class);
-            HRMDocumentCommentDao hrmDocCommentDao = (HRMDocumentCommentDao) SpringUtils.getBean(HRMDocumentCommentDao.class);
-            HRMDocumentSubClassDao hrmDocSubClassDao = (HRMDocumentSubClassDao) SpringUtils.getBean(HRMDocumentSubClassDao.class);
-            HRMDocumentToDemographicDao hrmDocToDemoDao = (HRMDocumentToDemographicDao) SpringUtils.getBean(HRMDocumentToDemographicDao.class);
+            HRMDocumentDao hrmDocDao = SpringUtils.getBean(HRMDocumentDao.class);
+            HRMDocumentCommentDao hrmDocCommentDao = SpringUtils.getBean(HRMDocumentCommentDao.class);
+            HRMDocumentSubClassDao hrmDocSubClassDao = SpringUtils.getBean(HRMDocumentSubClassDao.class);
+            HRMDocumentToDemographicDao hrmDocToDemoDao = SpringUtils.getBean(HRMDocumentToDemographicDao.class);
 
             Reports[] repR = patientRec.getReportsArray();
             List<Reports> HRMreports = new ArrayList<Reports>();
@@ -4515,7 +4553,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     private static Integer saveRxAllergy(Integer demographicNo, Date entryDate, String description, Integer typeCode, String reaction, Date startDate, String severity, String regionalId, String lifeStage, boolean intolerance, boolean nonDrug) {
 
-        AllergyDao allergyDao = (AllergyDao) SpringUtils.getBean(AllergyDao.class);
+        AllergyDao allergyDao = SpringUtils.getBean(AllergyDao.class);
 
         Allergy allergy = new Allergy();
         allergy.setDemographicNo(demographicNo);
@@ -4647,20 +4685,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 HL7CreateFile hl7CreateFile = new HL7CreateFile(demographic);
                 String observationMsg = hl7CreateFile.generateHL7(Arrays.asList(reportResults));
 
-                InputStream formFileIs = null;
-                InputStream localFileIs = null;
-
                 Integer labNo = null;
-                try {
+                try (InputStream stream = new ByteArrayInputStream(observationMsg.replace("\r", "\r\n").getBytes(StandardCharsets.UTF_8))) {
                     String type = hl7CreateFile.LAB_TYPE;
-
-                    InputStream stream = new ByteArrayInputStream(observationMsg.replace("\r", "\r\n").getBytes(StandardCharsets.UTF_8));
                     String filePath = Utilities.saveFile(stream, filename);
-                    File file = new File(filePath);
-
-                    localFileIs = new FileInputStream(filePath);
-
-                    int checkFileUploadedSuccessfully = FileUploadCheck.addFile(file.getName(), localFileIs, admProviderNo);
+                    Path file = Paths.get(filePath);
+                    int checkFileUploadedSuccessfully;
+                    try (InputStream fileInputStream = Files.newInputStream(file)) {
+                        checkFileUploadedSuccessfully = FileUploadCheck.addFile(file.getFileName().toString(), fileInputStream, admProviderNo);
+                    }
 
                     if (checkFileUploadedSuccessfully != FileUploadCheck.UNSUCCESSFUL_SAVE) {
                         logger.debug("File uploaded successfully");
@@ -4697,9 +4730,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 } catch (Exception e) {
                     logger.error("Error: ", e);
                     importErrors.add("Error adding lab");
-                } finally {
-                    IOUtils.closeQuietly(formFileIs);
-                    IOUtils.closeQuietly(localFileIs);
                 }
 
 
@@ -4987,5 +5017,47 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     public void setCourseId(String courseId) {
         this.courseId = courseId;
+    }
+
+    /**
+     * Parses an import file with the OMD CDS schema and with DOCTYPE and external entities turned off,
+     * so a file cannot read other files from the server (XXE) or blow up memory (XML bomb).
+     *
+     * @param f File the patient XML file
+     * @param err_data ArrayList&lt;String&gt; the patient's import errors; a file that cannot be parsed is added here
+     * @return Document the parsed file, or null when it cannot be parsed
+     */
+    public Document validateImport(File f, ArrayList<String> err_data) {
+
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document doc;
+        try {
+            URL url = getClass().getResource("/omdDataMigration/EMR_Data_Migration_Schema.xsd");
+            if (url == null) {
+                throw new IOException("Import schema is missing from the classpath");
+            }
+            String constant = XMLConstants.W3C_XML_SCHEMA_NS_URI;
+            SchemaFactory xsdFactory = SchemaFactory.newInstance(constant);
+            Schema schema = xsdFactory.newSchema(url);
+            DocumentBuilder builder;
+            factory.setSchema(schema);
+            // Use parser features rather than ACCESS_EXTERNAL_* attributes. The latter are
+            // not implemented by the older XML parser bundled with some supported runtimes.
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            builder = factory.newDocumentBuilder();
+            doc = builder.parse(f);
+        } catch (Exception e) {
+            doc = null;
+            err_data.add("XML file is not valid: " + f.getName() + ": " + e.getMessage());
+            // the file name can hold the patient's name, so only the error type is logged
+            logger.error("An import XML file is not valid: " + e.getClass().getSimpleName());
+
+        }
+        return doc;
     }
 }

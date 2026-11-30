@@ -136,7 +136,7 @@ On success, the CLI prints:
 Initializing Spring context...
 Starting import from: /data/exports/avaros_export
 provider=999  program=0  timeshift=0  matchProviders=true
-Import log written to: /data/exports/import_log_20240203.xls
+Import log written to: /var/lib/OscarDocument/ImportEvent-2024-02-03.10.15.00.log
 Done.
 ```
 
@@ -148,7 +148,7 @@ Provider 'Dr. Smith' not found, skipping match
 Missing birth date for patient Jones_Mary
 ```
 
-The import log is an Excel file written to the parent directory of `--input`. It contains one row per patient with counts of what was imported (demographics, medications, labs, notes, etc.).
+The import log is a text file (`ImportEvent-<date>.log`) written to `BASE_DOCUMENT_DIR` from `oscar.properties`. It contains one row per patient with counts of what was imported (demographics, medications, labs, notes, etc.).
 
 ## Troubleshooting
 
