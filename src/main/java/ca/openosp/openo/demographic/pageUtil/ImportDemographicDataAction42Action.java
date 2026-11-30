@@ -119,6 +119,7 @@ import ca.openosp.openo.prescript.data.RxDrugData;
 import ca.openosp.openo.prescript.data.RxDrugData.DrugMonograph;
 import ca.openosp.openo.util.ConversionUtils;
 import ca.openosp.openo.util.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import ca.openosp.openo.util.UtilDateUtilities;
 
 import javax.servlet.ServletContext;
@@ -170,6 +171,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
     private static final String RISKFACTOR = "Risk";
+    // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag
+    private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b[^<>]*>";
     private static String currentDirectory;
     private static List<Path> validXmlFileList = Collections.emptyList();
 
@@ -3252,10 +3255,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             for (int i = 0; i < cNotes.length; i++) {
                 //encounter note
                 String encounter = cNotes[i].getMyClinicalNotesContent();
+                encounter = cleanEncounterText(encounter);
+
                 if (StringUtils.empty(encounter)) {
+                    // when a note is empty, skip it
                     err_data.add("Empty clinical note (" + (i + 1) + ")");
-                    //continue;
-                    encounter = org.apache.commons.lang3.StringUtils.trimToEmpty(encounter);
+                    continue;
                 }
 
 
@@ -3353,6 +3358,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         headNote.setUpdate_date(createDate);
                         headNote.setObservation_date(observeDate);
                         headNote.setNote("imported.cms4.2011.06" + uuid);
+                        headNote.setArchived(Boolean.TRUE);
                         caseManagementManager.saveNoteSimple(headNote);
                     }
                 }
@@ -3538,6 +3544,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         // Explicit drive-letter pattern for extra defensive checking
         return normalizedPath.matches("^[A-Za-z]:[/\\\\].*");
+    }
+
+    /**
+     * Converts the XHTML commonly embedded in imported clinical notes to plain text.
+     * Block boundaries are retained as line breaks before the remaining markup is removed.
+     * Only HTML tags are removed, so plain text such as "BP < 140, HR > 100" is kept whole.
+     *
+     * @param encounter String the clinical note text from the import file, may be null
+     * @return String the note as plain text, empty when there is none
+     */
+    static String cleanEncounterText(String encounter) {
+        String text = encounter == null ? "" : encounter.trim();
+        if (text.isEmpty()) {
+            return text;
+        }
+
+        text = text.replaceAll("(?i)<\\s*br\\b[^>]*>", "\n")
+                .replaceAll("(?i)</\\s*(div|p|li|tr|h[1-6])\\s*>", "\n")
+                .replaceAll(HTML_TAG, "");
+
+        // Decode entities after removing markup so the stored note is readable plain text.
+        return StringEscapeUtils.unescapeHtml4(text)
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replaceAll("[ \\t]*\\n[ \\t]*", "\n")
+                .trim();
     }
 
     private File makeImportLog(ArrayList<String[]> demo, String dir) throws IOException {
