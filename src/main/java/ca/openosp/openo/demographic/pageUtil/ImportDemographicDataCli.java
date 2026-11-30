@@ -22,8 +22,12 @@ import ca.openosp.OscarProperties;
 import ca.openosp.openo.PMmodule.dao.ProviderDao;
 import ca.openosp.openo.commn.model.Provider;
 import ca.openosp.openo.utility.LoggedInInfo;
+import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.utility.SpringUtils;
 import com.opensymphony.xwork2.ActionContext;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
 import java.io.IOException;
@@ -49,10 +53,21 @@ import java.nio.file.Paths;
  *   --timeshift <days>    Shift appointment/note dates by N days (default: 0)
  *   --no-match-providers  Disable provider name matching (default: matching enabled)
  *   --help                Print this help and exit
+ *
+ * Progress and diagnostics go through log4j2. log4j2.xml defaults the root level to
+ * ${env:LOG_VERBOSITY:-error}, so this class raises its own logger to INFO unless
+ * LOG_VERBOSITY says otherwise: set LOG_VERBOSITY=debug for a chattier run, or
+ * LOG_VERBOSITY=error to silence everything but failures.
+ * The input path and the import warnings can hold patient names, so they are printed to the
+ * console only and never logged.
  */
 public class ImportDemographicDataCli {
 
+    private static final Logger logger = MiscUtils.getLogger();
+
     public static void main(String[] args) throws Exception {
+        configureLogging();
+
         String inputPathStr = null;
         String providerNo = null;
         String programId = "0";
@@ -80,14 +95,14 @@ public class ImportDemographicDataCli {
                     printUsage();
                     return;
                 default:
-                    System.err.println("Unknown argument: " + args[i]);
+                    logger.error("Unknown argument: {}", args[i]);
                     printUsage();
                     System.exit(1);
             }
         }
 
         if (inputPathStr == null || providerNo == null) {
-            System.err.println("Error: --input and --provider are required.");
+            logger.error("--input and --provider are required.");
             printUsage();
             System.exit(1);
         }
@@ -110,7 +125,7 @@ public class ImportDemographicDataCli {
         ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
         Provider provider = providerDao.getProvider(providerNo);
         if (provider == null) {
-            System.err.println("Error: provider not found: " + providerNo);
+            logger.error("Provider not found: {}", providerNo);
             ctx.close();
             System.exit(1);
         }
@@ -119,8 +134,9 @@ public class ImportDemographicDataCli {
         loggedInInfo.setLoggedInProvider(provider);
         loggedInInfo.setInitiatingCode(ImportDemographicDataCli.class.getName());
 
-        System.out.printf("Importing %s (provider=%s program=%s timeshift=%d matchProviders=%b)%n",
-                inputPath, providerNo, programId, timeshiftInDays, matchProviderNames);
+        System.out.println("Importing " + inputPath);
+        logger.info("Importing (provider={} program={} timeshift={} matchProviders={})",
+                providerNo, programId, timeshiftInDays, matchProviderNames);
 
         // the import is a Struts2 action that reads the web request when it is created;
         // an empty Struts2 context gives it no request instead of failing outside the web server
@@ -136,10 +152,22 @@ public class ImportDemographicDataCli {
             }
         }
 
-        System.out.println("\nImport log written to: " + result.importLogPath);
-        System.out.println("Done.");
+        logger.info("Import log written to: {}", result.importLogPath);
+        logger.info("Done. {} warning(s).", result.warnings.size());
 
         ctx.close();
+    }
+
+    /**
+     * The shared log4j2.xml pins the root level to ${env:LOG_VERBOSITY:-error}, which would drop
+     * this CLI's progress output. Raise our own logger to INFO when the operator hasn't asked for
+     * a specific verbosity.
+     */
+    private static void configureLogging() {
+        if (System.getenv("LOG_VERBOSITY") != null) {
+            return;
+        }
+        Configurator.setLevel(logger.getName(), Level.INFO);
     }
 
     private static void loadOscarProperties() {
@@ -152,18 +180,21 @@ public class ImportDemographicDataCli {
         // user added to -cp) and merge it into the singleton so Spring gets the right DB URL.
         URL url = ImportDemographicDataCli.class.getResource("/oscar-0-SNAPSHOT.properties");
         if (url == null) {
-            System.err.println("WARNING: oscar.properties not found on classpath and -Doscar_override_properties not set.");
-            System.err.println("         Spring will use dev defaults (oscar_mcmaster.properties) — DB connection will likely fail.");
-            System.err.println("         Fix: add the directory containing oscar.properties to -cp, or pass -Doscar_override_properties=/path/to/oscar.properties");
+            logger.warn("oscar.properties not found on classpath and -Doscar_override_properties not set. "
+                    + "Spring will use dev defaults (oscar_mcmaster.properties) — DB connection will likely fail. "
+                    + "Fix: add the directory containing oscar.properties to -cp, or pass "
+                    + "-Doscar_override_properties=/path/to/oscar.properties");
             return;
         }
         try (InputStream is = url.openStream()) {
             OscarProperties.getInstance().load(is);
         } catch (IOException e) {
-            System.err.println("Warning: could not load " + url + ": " + e.getMessage());
+            logger.warn("Could not load {}", url, e);
         }
     }
 
+    // Help text stays on stdout: it is the program's interface, not a log record, and the
+    // console layout (timestamp + level + class + file:line) would prefix every line of it.
     private static void printUsage() {
         System.out.println("Usage: ImportDemographicDataCli [options]");
         System.out.println();
