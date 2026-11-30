@@ -3628,7 +3628,6 @@ public class DemographicExportAction42Action extends ActionSupport {
             printer.printDocHeaderFooter();
 
             printer.printMasterRecord();
-            printer.setNewPage(true);
             printer.printAppointmentHistory();
             printer.setNewPage(true);
 
@@ -3659,6 +3658,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             List<CaseManagementNote> notes = cmm.getNotes(demographicNumber + "");
             notes = filterOutCpp(notes);
             if (!notes.isEmpty()) {
+                printer.addSectionHeading("Encounter Notes");
                 printer.printNotes(notes, true);
             }
             printer.finish();
