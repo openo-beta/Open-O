@@ -370,7 +370,13 @@ public class DemographicExportAction42Action extends ActionSupport {
                             exportError.add("Error! No Demographic Number");
                             continue;
                         }
-                        Demographic demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
+                        Demographic demographic;
+                        try {
+                            demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
+                        } catch (PatientDirectiveException e) {
+                            exportError.add("Unable to export patient " + demoNo + " due to Patient Directive");
+                            continue;
+                        }
                         if (demographic == null) {
                             exportError.add("Error! No Demographic found for " + demoNo);
                             continue;
@@ -3680,6 +3686,7 @@ public class DemographicExportAction42Action extends ActionSupport {
 
         } catch (DocumentException e) {
             logger.error("Error while converting chart to PDF", e);
+            exportError.add("Error! The chart of Patient " + demographic.getDemographicNo() + " could not be printed to PDF, not exported");
         }
 
     }
@@ -3746,8 +3753,19 @@ public class DemographicExportAction42Action extends ActionSupport {
                 exportError.add("Error! Document file path does not exist! " + edoc.getFileName());
             } else {
                 Path filePath = Paths.get(edoc.getFilePath());
+                Path target = documentDirectory.resolve(filePath.getFileName());
+                if (Files.exists(target)) {
+                    // another document of the patient points to the same stored file, which is already copied
+                    continue;
+                }
                 if (Files.exists(filePath)) {
-                    Files.copy(filePath, documentDirectory.resolve(filePath.getFileName()));
+                    // one document that fails is left out with an error, the rest of the export goes on
+                    try {
+                        Files.copy(filePath, target);
+                    } catch (IOException e) {
+                        logger.error("Could not copy document " + edoc.getDocId() + " of patient " + demographic.getDemographicNo() + ": " + e.getClass().getSimpleName());
+                        exportError.add("Error! Document \"" + filePath.getFileName() + "\" could not be copied, not exported");
+                    }
                 } else {
                     exportError.add("Error! Document \"" + filePath.getFileName() + "\" does not exist!");
                 }
@@ -3965,7 +3983,14 @@ public class DemographicExportAction42Action extends ActionSupport {
             int consultationRequestCount = consultationManager.getConsultationCount(filter);
             if (consultationRequestCount == 0) continue;
             filter.setNumToReturn(consultationRequestCount);
-            consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
+            try {
+                consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
+            } catch (RuntimeException e) {
+                // for example the user may not read consultations; the rest of the patient is still exported
+                logger.error("Could not read the consultation requests of patient " + demoNo + ": " + e.getClass().getSimpleName());
+                exportError.add("Error! Consultation requests of Patient " + demoNo + " could not be read, not exported");
+                return new ArrayList<>();
+            }
         }
 
         List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
@@ -4034,7 +4059,15 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @return List&lt;Object[]&gt; one {patient form, PDF file} pair per printed form
      */
     List<Object[]> formsToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
-        List<EctFormData.PatientForm> patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
+        List<EctFormData.PatientForm> patientForms;
+        try {
+            patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
+        } catch (RuntimeException e) {
+            // for example the user may not read forms; the rest of the patient is still exported
+            logger.error("Could not read the forms of patient " + demoNo + ": " + e.getClass().getSimpleName());
+            exportError.add("Error! Forms of Patient " + demoNo + " could not be read, not exported");
+            return new ArrayList<>();
+        }
         List<Object[]> patientFormPDFList = new ArrayList<>(); // [form, exportFile]
         if (patientForms == null || patientForms.isEmpty()) return patientFormPDFList;
 

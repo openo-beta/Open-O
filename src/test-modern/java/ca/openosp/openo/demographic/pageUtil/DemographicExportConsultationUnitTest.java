@@ -112,4 +112,17 @@ class DemographicExportConsultationUnitTest extends DemographicExportActionUnitT
         assertThat(patientRec.sizeOfReportsArray()).isEqualTo(1);
         assertThat(action.exportError).anyMatch(line -> line.contains("A consultation request of Patient 54 could not be printed"));
     }
+
+    @Test
+    @DisplayName("should export no consultations and note it in the export log when the user may not read them")
+    void shouldSkipConsultations_whenUserMayNotReadThem() {
+        consult(null, 12, "Cardiology");
+        when(DemographicExportAction42Action.consultationManager.search(any(), any(ConsultationRequestSearchFilter.class)))
+                .thenThrow(new RuntimeException("Access Denied"));
+
+        action.exportConsultationReports(patientRec, loggedInInfo, "54", tmpDir.toString());
+
+        assertThat(patientRec.sizeOfReportsArray()).isZero();
+        assertThat(action.exportError).anyMatch(line -> line.contains("Consultation requests of Patient 54 could not be read"));
+    }
 }

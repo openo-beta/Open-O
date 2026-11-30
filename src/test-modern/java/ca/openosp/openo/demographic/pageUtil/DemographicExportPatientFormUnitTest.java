@@ -116,4 +116,16 @@ class DemographicExportPatientFormUnitTest extends DemographicExportActionUnitTe
         assertThat(patientRec.getReportsArray(0).getSubClass()).isEqualTo("Annual");
         assertThat(action.exportError).anyMatch(line -> line.contains("A form of Patient 54 could not be printed"));
     }
+
+    @Test
+    @DisplayName("should export no forms and note it in the export log when the user may not read them")
+    void shouldSkipForms_whenUserMayNotReadThem() {
+        when(DemographicExportAction42Action.formsManager.getEncounterFormsbyDemographicNumber(any(), eq(54), eq(false), eq(false)))
+                .thenThrow(new RuntimeException("missing required sec object (_form)"));
+
+        action.exportPatientFormReports(patientRec, loggedInInfo, "54", tmpDir.toString());
+
+        assertThat(patientRec.sizeOfReportsArray()).isZero();
+        assertThat(action.exportError).anyMatch(line -> line.contains("Forms of Patient 54 could not be read"));
+    }
 }

@@ -649,6 +649,10 @@ public class OscarChartPrinter {
 
         PrescriptionManager prescriptionManager = SpringUtils.getBean(PrescriptionManager.class);
         List<Drug> drugList = prescriptionManager.getUniqueDrugsByPatient(loggedInInfo, Integer.parseInt(demoNo));
+        // a prescription deleted as an entry error is not part of the history
+        if(drugList != null) {
+            drugList.removeIf(Drug::isDeleted);
+        }
 
         if(drugList == null || drugList.isEmpty()) {
             return;
@@ -669,11 +673,12 @@ public class OscarChartPrinter {
     }
 
     private String getDrugStatus(Drug drug) {
-        if(drug.isArchived()) {
-            return "Archived";
-        }
+        // a discontinued drug is also archived, so it is checked first
         if(drug.isDiscontinued()) {
             return "Discontinued";
+        }
+        if(drug.isArchived()) {
+            return "Archived";
         }
         if(drug.isLongTerm()) {
             return "Long Term";
