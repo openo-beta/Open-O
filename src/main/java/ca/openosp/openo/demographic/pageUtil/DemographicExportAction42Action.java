@@ -3780,6 +3780,12 @@ public class DemographicExportAction42Action extends ActionSupport {
                     } catch (IOException e) {
                         logger.error("Could not copy document " + edoc.getDocId() + " of patient " + demographic.getDemographicNo() + ": " + e.getClass().getSimpleName());
                         exportError.add("Error! Document \"" + filePath.getFileName() + "\" could not be copied, not exported");
+                        // a copy that fails halfway can leave a broken file behind
+                        try {
+                            Files.deleteIfExists(target);
+                        } catch (IOException deleteError) {
+                            logger.error("Could not remove the broken copy of document " + edoc.getDocId() + " of patient " + demographic.getDemographicNo() + ": " + deleteError.getClass().getSimpleName());
+                        }
                     }
                 } else {
                     exportError.add("Error! Document \"" + filePath.getFileName() + "\" does not exist!");
