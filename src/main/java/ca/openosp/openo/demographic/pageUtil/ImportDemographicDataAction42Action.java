@@ -135,6 +135,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.*;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -359,6 +360,104 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             response.getWriter().write(json.toString());
         } catch (IOException | JSONException e) {
             logger.error("An error occurred while writing JSON response to the output stream", e);
+        }
+    }
+
+    /**
+     * Result returned by importFromPath() for use by command-line callers.
+     */
+    public static class ImportResult {
+        public final List<String> warnings;
+        public final List<String[]> logs;
+        public final String importLogPath;
+
+        ImportResult(List<String> warnings, List<String[]> logs, String importLogPath) {
+            this.warnings = Collections.unmodifiableList(warnings);
+            this.logs = Collections.unmodifiableList(logs);
+            this.importLogPath = importLogPath;
+        }
+    }
+
+    /**
+     * Entry point for command-line import. Accepts a file-system path (XML file, ZIP file, or
+     * directory) instead of an HTTP multipart upload.
+     *
+     * @param loggedInInfo     authenticated provider context
+     * @param inputPath        path to an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo       provider number performing the import
+     * @param programId        program ID to associate; pass "0" for the default
+     * @param matchProviderNames whether to match providers by name during import
+     * @param timeshiftInDays  shift appointment/note dates by this many days (0 = no shift)
+     */
+    public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays) throws Exception {
+
+        this.admProviderNo = providerNo;
+        this.matchProviderNames = matchProviderNames;
+        this.programId = programId;
+        validXmlFileList = new ArrayList<>();
+
+        // null is safe: CLI callers have no servlet context; usages of request in
+        // the CLI code path are guarded by null checks or in session-only branches.
+        HttpServletRequest mockRequest = null;
+
+        List<Provider> students = new ArrayList<>();
+        ArrayList<String> warnings = new ArrayList<>();
+        ArrayList<String[]> logs = new ArrayList<>();
+
+        String fileName = inputPath.getFileName().toString().toLowerCase();
+
+        if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
+            processXmlFile(loggedInInfo, inputPath, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+        } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
+            // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
+            // the user's zip and the other files in its folder are left alone
+            Path workDirectory = Files.createTempDirectory("cds-import-");
+            try {
+                Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
+                Path rootDirectory = unzipFile(zipCopy);
+                processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+                for (Path validXmlFile : validXmlFileList) {
+                    String[] logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
+                    logs.add(logResult);
+                }
+                validXmlFileList = new ArrayList<>();
+            } finally {
+                // the unzipped patient files are copied into the EMR by the import, the temporary copy is removed
+                deleteDirectory(workDirectory);
+            }
+        } else if (Files.isDirectory(inputPath)) {
+            processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+        } else {
+            throw new IllegalArgumentException("Input must be an .xml file, .zip file, or directory: " + inputPath);
+        }
+
+        for (Path validXmlFile : validXmlFileList) {
+            String[] logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
+            logs.add(logResult);
+        }
+
+        File importLog = makeImportLog(logs, inputPath.toAbsolutePath().getParent().toString());
+        return new ImportResult(warnings, logs, importLog.getPath());
+    }
+
+    /**
+     * Deletes a folder and everything in it. A file that cannot be deleted is logged by name only.
+     *
+     * @param directory Path the folder to delete
+     */
+    private void deleteDirectory(Path directory) {
+        try (Stream<Path> paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    logger.error("Could not delete temporary import file " + path.getFileName() + ": " + e.getClass().getSimpleName());
+                }
+            });
+        } catch (IOException e) {
+            logger.error("Could not clean the temporary import folder: " + e.getClass().getSimpleName());
         }
     }
 
@@ -839,7 +938,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             // Create demographic relationships
             if (StringUtils.filled(cDemoNo)) {
-                Facility facility = (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY);
+                Facility facility = request != null ? (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY) : null;
                 Integer facilityId = null;
                 if (facility != null) facilityId = facility.getId();
 
@@ -1557,7 +1656,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         	contactNote = "";
                         }
                 	} else {
-				        Facility facility = (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY);
+				        Facility facility = request != null ? (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY) : null;
 				        Integer facilityId = null;
 				        if (facility!=null) facilityId = facility.getId();
 
@@ -2761,9 +2860,9 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             if (StringUtils.empty(docDesc)) docDesc = "ImportReport" + (i + 1);
 
                             if (b != null) {
-                                FileOutputStream f = new FileOutputStream(docDir + docFileName);
-                                f.write(b);
-                                f.close();
+                                try (FileOutputStream f = new FileOutputStream(docDir + docFileName)) {
+                                    f.write(b);
+                                }
                             } else {
                                 // filePath is already declared at line 2617
                                 if (filePath == null || filePath.isEmpty()) {
@@ -3485,7 +3584,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             out.write(fillUp("", '-', tableWidth));
             out.newLine();
 
-            for (int i = 0; i < importNo; i++) {
+            for (int i = 0; i < demo.size(); i++) {
                 Integer id = entries.get(PATIENTID + i);
                 if (id == null) id = 0;
                 out.write(fillUp(id.toString(), ' ', column1.length()));
