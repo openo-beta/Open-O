@@ -2373,7 +2373,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     height.setHeight(meas.getDataField());
                                     height.setHeightUnit(cdsDt.Height.HeightUnit.CM);
                                     addOneEntry(CAREELEMENTS);
-                                } else if (meas.getType().equals("WT") && meas.getMeasuringInstruction().startsWith("in kg")) { //Weight in kg
+                                } else if (meas.getType().equals("WT") && StringUtils.noNull(meas.getMeasuringInstruction()).toLowerCase().startsWith("in kg")) { //Weight in kg
                                     cdsDt.Weight weight = careElm.addNewWeight();
                                     weight.setDate(Util.calDate(meas.getDateObserved()));
                                     if (meas.getDateObserved() == null) {
@@ -3437,6 +3437,8 @@ public class DemographicExportAction42Action extends ActionSupport {
 
             // one document that fails is left out with an error, the rest of the export goes on
             int reportIndex = patientRec.sizeOfReportsArray();
+            // counted in the export log only once the report is complete
+            String reportCategory;
             try {
                 Reports rpr = patientRec.addNewReports();
                 if (edoc.getType() != null) {
@@ -3448,15 +3450,15 @@ public class DemographicExportAction42Action extends ActionSupport {
                 if (separateFile != null) {
                     rpr.setFilePath(separateFile.getName());
                     rpr.setFormat(cdsDt.ReportFormat.BINARY);
-                    addOneEntry(REPORTBINARY);
+                    reportCategory = REPORTBINARY;
                 } else if (edoc.getContentType() != null && edoc.getContentType().startsWith("text")) {
                     rpr.addNewContent().setTextContent(new String(b));
                     rpr.setFormat(cdsDt.ReportFormat.TEXT);
-                    addOneEntry(REPORTTEXT);
+                    reportCategory = REPORTTEXT;
                 } else {
                     rpr.addNewContent().setMedia(b);
                     rpr.setFormat(cdsDt.ReportFormat.BINARY);
-                    addOneEntry(REPORTBINARY);
+                    reportCategory = REPORTBINARY;
                 }
 
                 rpr.setFileExtensionAndVersion(contentType);
@@ -3505,6 +3507,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                     if (StringUtils.filled(annotation)) rpr.setNotes(annotation);
                 }
                 if (separateFile != null) addSeparateReportFile(separateFile);
+                addOneEntry(reportCategory);
             } catch (Exception e) {
                 logger.error("Could not export document " + edoc.getDocId(), e);
                 exportError.add("Error! Document \"" + f.getName() + "\" could not be exported: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
@@ -3526,7 +3529,8 @@ public class DemographicExportAction42Action extends ActionSupport {
      */
     String exportEmail(String email, Consumer<String> setter, String owner) {
         if (StringUtils.empty(email)) return "";
-        String[] emails = email.trim().split("[,;\\s]+");
+        // separators before the first email would leave an empty first entry
+        String[] emails = email.trim().replaceFirst("^[,;\\s]+", "").split("[,;\\s]+");
         if (emails.length == 0 || emails[0].isEmpty()) return "";
 
         String cdsEmail = toCdsEmail(emails[0]);
@@ -3707,12 +3711,18 @@ public class DemographicExportAction42Action extends ActionSupport {
             Hl7TextInfo result = entry.getValue();
             String labFileName = (demographic.getLastName() + "_" + demographic.getFirstName() + "_" + demographic.getHin() + "_" + demographic.getDemographicNo() + "_" + demographic.getFormattedDob() + "_" + entry.getKey() + ".pdf")
                     .replaceAll("[/\\\\:*?\"<>|]", "-");
-            try (OutputStream fos = Files.newOutputStream(PathValidationUtils.validatePath(labFileName, labDirectory).toPath())) {
-                LabPDFCreator pdfCreator = new LabPDFCreator(fos, result.getLabNumber() + "", loggedInInfo.getLoggedInProviderNo());
-                pdfCreator.printPdf();
+            File labFile = null;
+            try {
+                labFile = PathValidationUtils.validatePath(labFileName, labDirectory);
+                try (OutputStream fos = Files.newOutputStream(labFile.toPath())) {
+                    LabPDFCreator pdfCreator = new LabPDFCreator(fos, result.getLabNumber() + "", loggedInInfo.getLoggedInProviderNo());
+                    pdfCreator.printPdf();
+                }
             } catch (Exception e) {
                 logger.error("Failed to print lab " + result.getLabNumber() + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
                 exportError.add("Error! A lab of Patient " + demoNo + " could not be printed to PDF, not exported");
+                // a lab that fails halfway leaves a broken PDF behind
+                if (labFile != null) labFile.delete();
             }
         }
         return accessionMap;

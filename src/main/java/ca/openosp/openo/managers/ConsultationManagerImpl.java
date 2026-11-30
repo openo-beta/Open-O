@@ -677,6 +677,7 @@ public class ConsultationManagerImpl implements ConsultationManager {
 
     @Override
     public Path renderConsultationRequest(HttpServletRequest request, ConsultationRequestSearchResult consultRequest) throws PDFGenerationException {
+        checkPrivilege(LoggedInInfo.getLoggedInInfoFromSession(request), SecurityInfoManager.READ);
         request.setAttribute("reqId", consultRequest.getId().toString());
         return renderConsultationForm(request);
     }

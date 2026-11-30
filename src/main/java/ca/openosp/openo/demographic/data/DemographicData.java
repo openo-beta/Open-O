@@ -185,7 +185,7 @@ public class DemographicData {
     public String getDemographicAlerts(String demographicNo) {
         String retval = "";
         DemographicCust demographicCust = demographicCustDao.find(Integer.parseInt(demographicNo));
-        if (demographicCust != null) {
+        if (demographicCust != null && demographicCust.getAlert() != null) {
             retval = demographicCust.getAlert();
         }
         return retval;

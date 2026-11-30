@@ -86,6 +86,15 @@ class DemographicExportEmailUnitTest extends DemographicExportActionUnitTestBase
         }
 
         @Test
+        @DisplayName("should export the email when the field starts with a separator")
+        void shouldExportEmail_whenFieldStartsWithSeparator() {
+            String note = action.exportEmail(", alice@example.com; bob@example.com", exported::set, "Patient 1");
+
+            assertThat(exported.get()).isEqualTo("alice@example.com");
+            assertThat(note).isEqualTo("bob@example.com");
+        }
+
+        @Test
         @DisplayName("should export the cleaned email when a comment is joined to it")
         void shouldExportCleanedEmail_whenCommentJoined() {
             String note = action.exportEmail("name@clinic.ca(old)", exported::set, "Patient 1");

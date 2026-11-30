@@ -341,6 +341,9 @@ public class FormsManagerImpl implements FormsManager {
     @Override
     public Path renderFormAsPDFFromTemplate(HttpServletRequest request, PatientForm form) throws PDFGenerationException {
         LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_form", SecurityInfoManager.READ, null)) {
+            throw new RuntimeException("missing required sec object (_form)");
+        }
         String formName = form.getFormName();
 
         String formTableName = form.getTable();

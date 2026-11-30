@@ -144,6 +144,8 @@ class DemographicExportLargeReportUnitTest extends DemographicExportActionUnitTe
             assertThat(new File(exportDir, "96_doc_275.pdf")).doesNotExist();
             assertThat(action.patientSeparateFiles).isEmpty();
             assertThat(action.exportError).anyMatch(line -> line.contains("big.pdf") && line.contains("broken class"));
+            // only the good document is counted in the export log
+            assertThat(action.entries.get("Binary0")).isEqualTo(1);
         }
     }
 
