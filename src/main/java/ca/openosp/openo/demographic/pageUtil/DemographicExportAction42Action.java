@@ -2003,7 +2003,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                                             comments = Util.addLine(comments, h.getOBXComment(i, j, k));
                                         }
 
-                                        if (embeddedContent) {
+                                        // an ED observation is a file even when the lab also has normal results
+                                        if (embeddedContent || "ED".equals(h.getOBXValueType(i, j))) {
                                             if (StringUtils.filled(result)) {
                                                 exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j, demoNo, hl7TxtInfo.getLabNumber(), tmpDir);
                                             }
@@ -3584,10 +3585,24 @@ public class DemographicExportAction42Action extends ActionSupport {
         return isCdsEmail(reconstructed) && hasLetterTopLevelDomain(reconstructed) ? reconstructed : null;
     }
 
+    /**
+     * Returns the part of a lab PDF file name that tells the lab apart. The accession number gets the lab number
+     * added, since cleaning the file name can make two accession numbers equal (for example "A/B" and "A-B").
+     *
+     * @param key String the accession number, or "noAccessionNum_" and the lab number
+     * @param lab Hl7TextInfo the lab
+     * @return String the key for the file name
+     */
+    private String labFileKey(String key, Hl7TextInfo lab) {
+        return key.startsWith("noAccessionNum_") ? key : key + "_" + lab.getLabNumber();
+    }
+
     private boolean hasLetterTopLevelDomain(String email) {
         String domainPart = email.substring(email.indexOf('@') + 1);
         String tld = domainPart.substring(domainPart.lastIndexOf('.') + 1);
         if (tld.isEmpty()) return false;
+        // an international top level domain is written as "xn--" and letters or digits
+        if (tld.toLowerCase().startsWith("xn--") && tld.length() > 4) return true;
         for (int i = 0; i < tld.length(); i++) {
             if (!isAsciiLetter(tld.charAt(i))) return false;
         }
@@ -3716,7 +3731,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         File labDirectory = createExportSubFolder(patientFolderPath, "labs", demoNo);
         for (Map.Entry<String, Hl7TextInfo> entry : accessionMap.entrySet()) {
             Hl7TextInfo result = entry.getValue();
-            String labFileName = (demographic.getLastName() + "_" + demographic.getFirstName() + "_" + demographic.getHin() + "_" + demographic.getDemographicNo() + "_" + demographic.getFormattedDob() + "_" + entry.getKey() + ".pdf")
+            String labFileName = (demographic.getLastName() + "_" + demographic.getFirstName() + "_" + demographic.getHin() + "_" + demographic.getDemographicNo() + "_" + demographic.getFormattedDob() + "_" + labFileKey(entry.getKey(), result) + ".pdf")
                     .replaceAll("[/\\\\:*?\"<>|]", "-");
             File labFile = null;
             try {

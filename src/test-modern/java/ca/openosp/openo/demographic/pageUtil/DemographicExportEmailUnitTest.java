@@ -86,6 +86,15 @@ class DemographicExportEmailUnitTest extends DemographicExportActionUnitTestBase
         }
 
         @Test
+        @DisplayName("should export an email with an international top level domain unchanged")
+        void shouldExportEmailUnchanged_whenTopLevelDomainIsInternational() {
+            String note = action.exportEmail("team@example.xn--p1ai", exported::set, "Patient 1");
+
+            assertThat(exported.get()).isEqualTo("team@example.xn--p1ai");
+            assertThat(note).isEmpty();
+        }
+
+        @Test
         @DisplayName("should export the email when the field starts with a separator")
         void shouldExportEmail_whenFieldStartsWithSeparator() {
             String note = action.exportEmail(", alice@example.com; bob@example.com", exported::set, "Patient 1");
