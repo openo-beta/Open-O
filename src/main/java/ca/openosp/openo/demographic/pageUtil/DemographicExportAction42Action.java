@@ -255,8 +255,8 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
     private static final long MAX_EMBEDDED_REPORT_BYTES = 10L * 1024 * 1024;
-    // the CDS schema email type: this pattern and at most 50 characters
-    private static final Pattern CDS_EMAIL_PATTERN = Pattern.compile("[.a-zA-Z0-9_-]+@[a-zA-Z0-9_-]+([a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]+)+");
+    // the CDS schema email type, at most 50 characters; the schema pattern is written here without nested repeats so a long non-match stays fast
+    private static final Pattern CDS_EMAIL_PATTERN = Pattern.compile("[.a-zA-Z0-9_-]+@[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)+");
     private static final int CDS_EMAIL_MAX_LENGTH = 50;
     private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
