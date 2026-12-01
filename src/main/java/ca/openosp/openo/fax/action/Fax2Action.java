@@ -35,8 +35,10 @@ import ca.openosp.openo.commn.model.FaxJob;
 import ca.openosp.openo.commn.model.FaxJob.STATUS;
 import ca.openosp.openo.documentManager.DocumentAttachmentManager;
 import ca.openosp.openo.fax.dto.FaxJobParams;
+import ca.openosp.openo.fax.core.FaxRecipient;
 import ca.openosp.openo.managers.FaxManager;
 import ca.openosp.openo.managers.FaxManager.TransactionType;
+import ca.openosp.openo.managers.FaxNoteManager;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.utility.PDFGenerationException;
@@ -67,6 +69,7 @@ public class Fax2Action extends ActionSupport {
     private static final Logger logger = MiscUtils.getLogger();
     private final FaxManager faxManager = SpringUtils.getBean(FaxManager.class);
     private final DocumentAttachmentManager documentAttachmentManager = SpringUtils.getBean(DocumentAttachmentManager.class);
+    private final FaxNoteManager faxNoteManager = SpringUtils.getBean(FaxNoteManager.class);
     private final SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
 
 
@@ -76,6 +79,8 @@ public class Fax2Action extends ActionSupport {
             return queue();
         } else if ("prepareFax".equals(method)) {
             return prepareFax();
+        } else if ("reopenFax".equals(method)) {
+            return reopenFax();
         } else if ("getPreview".equals(method)) {
             getPreview();
             return null;
@@ -236,7 +241,7 @@ public class Fax2Action extends ActionSupport {
             }
         }
 
-        if (FaxManager.isFaxNoteWanted(faxJobList, patientChartOption)) {
+        if (FaxNoteManager.isFaxNoteWanted(faxJobList, patientChartOption)) {
             addFaxNote(loggedInInfo, transactionType, faxJobList);
         }
 
@@ -249,7 +254,7 @@ public class Fax2Action extends ActionSupport {
     // The fax is already queued, so a failed chart note must not look like a failed fax
     private void addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, List<FaxJob> faxJobList) {
         try {
-            faxManager.addFaxNote(loggedInInfo, transactionType, transactionId, demographicNo, faxJobList,
+            faxNoteManager.addFaxNote(loggedInInfo, transactionType, transactionId, demographicNo, faxJobList,
                     Boolean.parseBoolean(coverpage), comments, internalComment);
         } catch (RuntimeException e) {
             logger.error(transactionType + " " + transactionId + " was queued for faxing, but adding its chart note failed", e);
@@ -355,16 +360,19 @@ public class Fax2Action extends ActionSupport {
      */
     @SuppressWarnings("unused")
     public String prepareFax() {
-
         LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
+        // Fax recipient info carried forward from the page that opened the window
+        return showFaxWindow(loggedInInfo, faxManager.getFaxGatewayAccounts(loggedInInfo),
+                TransactionType.valueOf(getTransactionType().toUpperCase()), transactionId, demographicNo,
+                recipient, recipientFaxNumber, letterheadFax);
+    }
 
-        /*
-         * Fax recipient info carried forward.
-         */
-        TransactionType transactionType = TransactionType.valueOf(getTransactionType().toUpperCase());
+    // Builds the eForm's or document's pages and shows them in the fax window, addressed as given
+    private String showFaxWindow(LoggedInInfo loggedInInfo, List<FaxConfig> accounts, TransactionType transactionType,
+                                 Integer transactionId, Integer demographicNo, String recipientName,
+                                 String recipientFaxNumber, String letterheadFax) {
         String actionForward = ERROR;
         Path pdfPath = null;
-        List<FaxConfig> accounts = faxManager.getFaxGatewayAccounts(loggedInInfo);
 
         /*
          * No fax accounts - No Fax.
@@ -407,12 +415,67 @@ public class Fax2Action extends ActionSupport {
             request.setAttribute("transactionId", transactionId);
             request.setAttribute("faxFilePath", pdfPath);
             request.setAttribute("letterheadFax", letterheadFax);
-            request.setAttribute("professionalSpecialistName", recipient);
+            request.setAttribute("professionalSpecialistName", recipientName);
             request.setAttribute("fax", recipientFaxNumber);
             actionForward = "preview";
         }
 
         return actionForward;
+    }
+
+    /**
+     * Reopens the OSCAR Fax window from a Fax Note's View in the chart, as the Email Note's View reopens the email:
+     * the same consultation request, eForm or document, fax account, recipient and copies, ready to send again. The
+     * pages are built from the item as it is now, with its saved attachments, as when it was first faxed. The cover
+     * page and comments start empty, since only the note's text keeps them. Sending charts a new Fax Note.
+     *
+     * @return String "preview" for the fax window; "popupError" when the fax can no longer be reopened or a document's
+     *         pages can't be built; "eFormError" when an eForm's can't; "error" when no fax account is active
+     * @throws SecurityException if the user may not use the fax window, open the patient's record or read what was faxed
+     * @since 2026-11-30
+     */
+    @SuppressWarnings("unused")
+    public String reopenFax() {
+        LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
+
+        FaxNoteManager.SentFax sentFax;
+        try {
+            sentFax = faxNoteManager.getSentFax(loggedInInfo, Long.parseLong(request.getParameter("noteId")));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // Not a Fax Note, or what was faxed has since been deleted or moved; the details are for the log only
+            logger.warn("A Fax Note's fax could not be reopened", e);
+            request.setAttribute("errorMessage",
+                    "This fax can't be reopened. What was faxed may have been deleted or moved to another patient's chart.");
+            return "popupError";
+        }
+
+        List<FaxConfig> accounts = faxManager.getFaxGatewayAccounts(loggedInInfo);
+        // Select the fax account it went from, if it is still active
+        String faxAccount = accounts.stream()
+                .filter(account -> account.getFaxNumber().equals(sentFax.senderFaxNumber()))
+                .map(account -> String.valueOf(account.getId()))
+                .findFirst()
+                .orElse(null);
+        FaxRecipient recipient = sentFax.recipient();
+
+        if (sentFax.transactionType() != TransactionType.CONSULTATION) {
+            request.setAttribute("faxAccount", faxAccount);
+            request.setAttribute("copyToRecipients", sentFax.copyToRecipients());
+            return showFaxWindow(loggedInInfo, accounts, sentFax.transactionType(), sentFax.transactionId(),
+                    sentFax.demographicNo(), recipient.getName(), recipient.getFax(), sentFax.senderFaxNumber());
+        }
+
+        // A consultation's pages are built at Send, as from its "Submit and Fax"
+        if (accounts.isEmpty()) {
+            request.setAttribute("message", "No active fax accounts found.");
+            return ERROR;
+        }
+        ConsultationFaxWindow.prepare(request, loggedInInfo, String.valueOf(sentFax.transactionId()),
+                String.valueOf(sentFax.demographicNo()), accounts, faxAccount, sentFax.senderFaxNumber(),
+                sentFax.copyToRecipients());
+        request.setAttribute("professionalSpecialistName", recipient.getName());
+        request.setAttribute("fax", recipient.getFax());
+        return "preview";
     }
 
     /**

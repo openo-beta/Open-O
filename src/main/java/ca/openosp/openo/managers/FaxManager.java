@@ -30,7 +30,6 @@ package ca.openosp.openo.managers;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import ca.openosp.openo.commn.dao.FaxConfigDao;
-import ca.openosp.openo.commn.model.EmailLog;
 import ca.openosp.openo.commn.model.FaxConfig;
 import ca.openosp.openo.commn.model.FaxJob;
 import ca.openosp.openo.fax.core.FaxAccount;
@@ -78,29 +77,6 @@ public interface FaxManager {
      *                                reason written for staff; otherwise if it isn't a PDF or an image, or can't be read
      */
     Path renderDocument(LoggedInInfo loggedInInfo, int documentNo, int demographicNo) throws PDFGenerationException;
-
-    /**
-     * Adds a signed note to the patient's chart recording that a fax was queued from the OSCAR Fax window: what
-     * was faxed (a consultation request, an eForm or a document), the recipient and copies, the cover page and an
-     * internal comment. Laid out like the email window's chart note. The note names what was faxed and isn't
-     * linked to it, since OpenO reads the newest note linked to a document as the document's annotation.
-     *
-     * @param loggedInInfo LoggedInInfo the current user's session information
-     * @param transactionType TransactionType what was faxed: CONSULTATION, EFORM or DOCUMENT
-     * @param transactionId int the consultation request, eForm data or document number
-     * @param demographicNo int the patient whose chart gets the note
-     * @param faxJobs List&lt;FaxJob&gt; the queued fax jobs, the recipient first and then each copy
-     * @param coverPage boolean whether a cover page was added
-     * @param coverPageComments String the cover page comments, which went to the recipients; ignored without a cover page
-     * @param internalComment String a comment for the chart only, or null or blank for none
-     * @throws RuntimeException if the user may not use the fax window or read the eForm or document
-     * @throws SecurityException if the user may not open the patient's record
-     * @throws IllegalStateException if what was faxed no longer exists or isn't filed to this patient, since the
-     *                               window posts both numbers back and a document can be re-linked while it is open
-     * @throws IllegalArgumentException for a FORM or RX transaction, which the fax window doesn't send
-     */
-    void addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, int transactionId, int demographicNo,
-                    List<FaxJob> faxJobs, boolean coverPage, String coverPageComments, String internalComment);
 
     Path renderEform(LoggedInInfo loggedInInfo, int eformId, int demographicNo);
 
@@ -300,21 +276,5 @@ public interface FaxManager {
 
         }
         return Boolean.FALSE;
-    }
-
-    /**
-     * Whether the OSCAR Fax window adds its chart note after Send: only when every fax was queued, and unless staff
-     * chose "Do not add to patient chart", as the email window does.
-     *
-     * @param faxJobs List&lt;FaxJob&gt; the fax jobs the window queued, the recipient first and then each copy
-     * @param patientChartOption String the chart option the window posted, with the email window's values
-     *                           ("doNotAddAsNote" or "addFullNote"); null charts, as the window's default does
-     * @return boolean true to add the chart note
-     * @since 2026-11-26
-     */
-    static boolean isFaxNoteWanted(List<FaxJob> faxJobs, String patientChartOption) {
-        return !faxJobs.isEmpty()
-                && faxJobs.stream().noneMatch(faxJob -> FaxJob.STATUS.ERROR.equals(faxJob.getStatus()))
-                && !EmailLog.ChartDisplayOption.WITHOUT_NOTE.getValue().equals(patientChartOption);
     }
 }

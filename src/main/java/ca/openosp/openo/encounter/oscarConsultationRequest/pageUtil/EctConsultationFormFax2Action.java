@@ -26,6 +26,7 @@ import ca.openosp.openo.fax.core.FaxAccount;
 import ca.openosp.openo.fax.core.FaxRecipient;
 import ca.openosp.openo.managers.FaxManager;
 import ca.openosp.openo.managers.FaxManager.TransactionType;
+import ca.openosp.openo.managers.FaxNoteManager;
 import ca.openosp.openo.managers.NioFileManager;
 import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LoggedInInfo;
@@ -60,6 +61,7 @@ public class EctConsultationFormFax2Action extends ActionSupport {
     private final FaxJobDao faxJobDao = SpringUtils.getBean(FaxJobDao.class);
     private final FaxConfigDao faxConfigDao = SpringUtils.getBean(FaxConfigDao.class);
     private final FaxManager faxManager = SpringUtils.getBean(FaxManager.class);
+    private final FaxNoteManager faxNoteManager = SpringUtils.getBean(FaxNoteManager.class);
     private final ClinicDAO clinicDAO = SpringUtils.getBean(ClinicDAO.class);
 
     private final DocumentAttachmentManager documentAttachmentManager = SpringUtils.getBean(DocumentAttachmentManager.class);
@@ -216,7 +218,7 @@ public class EctConsultationFormFax2Action extends ActionSupport {
 
             LogAction.addLog(provider_no, LogConst.SENT, LogConst.CON_FAX, "CONSULT " + reqId);
 
-            if (FaxManager.isFaxNoteWanted(faxJobs, patientChartOption)) {
+            if (FaxNoteManager.isFaxNoteWanted(faxJobs, patientChartOption)) {
                 addFaxNote(loggedInInfo, reqId, demoNo, faxJobs, doCoverPage, note);
             }
 
@@ -241,7 +243,7 @@ public class EctConsultationFormFax2Action extends ActionSupport {
     private void addFaxNote(LoggedInInfo loggedInInfo, String reqId, String demoNo, List<FaxJob> faxJobs,
                             boolean coverPage, String coverPageComments) {
         try {
-            faxManager.addFaxNote(loggedInInfo, TransactionType.CONSULTATION, Integer.parseInt(reqId),
+            faxNoteManager.addFaxNote(loggedInInfo, TransactionType.CONSULTATION, Integer.parseInt(reqId),
                     Integer.parseInt(demoNo), faxJobs, coverPage, coverPageComments, internalComment);
         } catch (RuntimeException e) {
             logger.error("Consultation request " + reqId + " was queued for faxing, but adding its chart note failed", e);

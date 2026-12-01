@@ -125,6 +125,14 @@ public interface NoteDisplay {
 
     public boolean isEmailNote();
 
+    /**
+     * Whether this is a Fax Note, the record of a fax queued from the OSCAR Fax window.
+     *
+     * @return boolean true for a Fax Note
+     * @since 2026-11-30
+     */
+    public boolean isFaxNote();
+
     public CaseManagementNoteLink getNoteLink();
 
     public RxPrescriptionData.Prescription getRxFromAnnotation(CaseManagementNoteLink cmnl);
