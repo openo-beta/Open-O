@@ -2245,23 +2245,50 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             for (int i = 0; i < medArray.length; i++) {
                 String duration, quantity, dosage, special;
                 Drug drug = new Drug();
-                drug.setCreateDate(new Date());
+
                 drug.setWrittenDate(dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
                 String writtenDateFormat = dateFPGetPartial(medArray[i].getPrescriptionWrittenDate());
 
                 drug.setRxDate(dateFPtoDate(medArray[i].getStartDate(), timeShiftInDays));
 
+                drug.setCreateDate(drug.getWrittenDate());
 
-                if (medArray[i].getStartDate() == null) drug.setRxDate(drug.getWrittenDate());
+                if (drug.getRxDate() == null) {
+                    drug.setRxDate(drug.getWrittenDate());
+                }
+
+                // The Rx record page formats the create date, so it must never be empty
+                if (drug.getCreateDate() == null) {
+                    drug.setCreateDate(drug.getRxDate() != null ? drug.getRxDate() : new Date());
+                }
+
+                drug.setDuration("");
+                drug.setDurUnit("");
 
                 duration = medArray[i].getDuration();
                 if (StringUtils.filled(duration)) {
                     duration = duration.trim();
-                    if (duration.endsWith("days")) duration = Util.leadingNum(duration);
+
+                    drug.setDurUnit("D");
+
+                    // Singular and capitalised units too, so "1 Month" is not read as 1 day
+                    String durationText = duration.toLowerCase();
+                    if (durationText.endsWith("months") || durationText.endsWith("month")) {
+                        drug.setDurUnit("M");
+                    }
+                    if (durationText.endsWith("weeks") || durationText.endsWith("week")) {
+                        drug.setDurUnit("W");
+                    }
+                    if (durationText.endsWith("years") || durationText.endsWith("year")) {
+                        drug.setDurUnit("Y");
+                    }
+                    duration = Util.leadingNum(duration);
                     if (NumberUtils.isDigits(duration)) {
                         drug.setDuration(duration);
-                        drug.setDurUnit("D");
-                    } else err_data.add("Error! Invalid Duration [" + medArray[i].getDuration() + "] for Medications");
+                    } else {
+                        err_data.add("Error! Invalid Duration [" + medArray[i].getDuration() + "] for Medications");
+                        duration = "";
+                    }
                 }
 
                 quantity = medArray[i].getQuantity();
@@ -2274,8 +2301,24 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 Calendar endDate = Calendar.getInstance();
                 endDate.setTime(drug.getRxDate());
-                if (StringUtils.filled(duration))
-                    endDate.add(Calendar.DAY_OF_YEAR, Integer.valueOf(duration) + timeShiftInDays);
+                if (StringUtils.filled(duration)) {
+                    switch (drug.getDurUnit()) {
+                        case "W":
+                            endDate.add(Calendar.DAY_OF_YEAR, (Integer.parseInt(duration) * 7 + timeShiftInDays));
+                            break;
+                        case "M":
+                            endDate.add(Calendar.MONTH, Integer.parseInt(duration));
+                            endDate.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
+                            break;
+                        case "Y":
+                            endDate.add(Calendar.YEAR, Integer.parseInt(duration));
+                            endDate.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
+                            break;
+                        default:
+                            endDate.add(Calendar.DAY_OF_YEAR, (Integer.parseInt(duration) + timeShiftInDays));
+                            break;
+                    }
+                }
                 drug.setEndDate(endDate.getTime());
 
                 String freq = StringUtils.noNull(medArray[i].getFrequency());
@@ -2297,15 +2340,23 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 drug.setPastMed(getYN(medArray[i].getPastMedications()).equals("Yes"));
                 drug.setPatientCompliance(getBoolean(medArray[i].getPatientCompliance()));
 
-                if (NumberUtils.isDigits(medArray[i].getNumberOfRefills()))
+                if (NumberUtils.isDigits(medArray[i].getNumberOfRefills())) {
                     drug.setRepeat(Integer.valueOf(medArray[i].getNumberOfRefills()));
+                }
                 duration = medArray[i].getRefillDuration();
                 if (StringUtils.filled(duration)) {
+
                     duration = duration.trim();
-                    if (duration.endsWith("days")) duration = Util.leadingNum(duration);
-                    if (NumberUtils.isDigits(duration)) drug.setRefillDuration(Integer.valueOf(duration));
-                    else
+
+                    // we can only accommodate days
+                    if (duration.endsWith("days")) {
+                        duration = Util.leadingNum(duration);
+                    }
+                    if (NumberUtils.isDigits(duration)) {
+                        drug.setRefillDuration(Integer.parseInt(duration));
+                    } else {
                         err_data.add("Error! Invalid Refill Duration [" + medArray[i].getRefillDuration() + "] for Medications");
+                    }
                 }
 
                 quantity = medArray[i].getRefillQuantity();
@@ -2421,8 +2472,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 special = addSpaced(special, drug.getRoute());
                 special = addSpaced(special, drug.getFreqCode());
 
-                if (drug.getDuration() != null) {
-                    special = addSpaced(special, "for " + drug.getDuration() + " days");
+                if (StringUtils.filled(drug.getDuration())) {
+                    special = addSpaced(special, "for " + drug.getDuration() + " " + drug.getDurUnit());
                 }
                 drug.setSpecial(special);
 
@@ -2479,7 +2530,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 if (medArray[i].getProblemCode() != null) {
                     DrugReason drugReason = new DrugReason();
                     drugReason.setCodingSystem("icd9"); //a guess here
-                    drugReason.setCode(medArray[i].getProblemCode());
+                    drugReason.setCode(medArray[i].getProblemCode().replaceAll("\\.", ""));
                     drugReason.setDemographicNo(Integer.valueOf(demographicNo));
                     drugReason.setDrugId(drug.getId());
                     drugReason.setProviderNo(drug.getProviderNo());
