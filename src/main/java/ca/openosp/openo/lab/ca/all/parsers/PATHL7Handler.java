@@ -216,8 +216,10 @@ public class PATHL7Handler implements MessageHandler {
             } else {
                 if (nums.length > 1)
                     return nums[0] + "-" + nums[1];
+                // Lab versions are matched on the accession number alone, across all patients.
+                // A one-part number is not unique enough, so it is left empty to keep it out of that matching.
                 else
-                    return accessionNum;
+                    return "";
             }
         } catch (Exception e) {
             logger.error("Could not return accession number", e);
