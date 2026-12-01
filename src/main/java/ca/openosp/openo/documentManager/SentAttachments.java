@@ -114,7 +114,8 @@ public class SentAttachments {
         Collections.sort(documents, Collections.reverseOrder(EDoc.OBSERVATION_DATE_COMPARATOR));
         for (EDoc document : documents) {
             note.append("Doc: ").append(document.getDescription()).append(" ");
-            note.append(reformatDate(document.getObservationDate(), "yyyy/MM/dd")).append(" ");
+            // EDocUtil's lookups give yyyy-MM-dd; an EDoc given its date as a Date holds yyyy/MM/dd
+            note.append(reformatDate(document.getObservationDate(), "yyyy-MM-dd", "yyyy/MM/dd")).append(" ");
             appendIdAndSuffix(note, document.getDocId(), lineSuffix);
         }
     }
@@ -158,12 +159,15 @@ public class SentAttachments {
         return DateUtils.format(DATE_FORMAT, date, null);
     }
 
-    // The source dates come as text in their own format; one that doesn't read is left blank
-    private static String reformatDate(String date, String sourceFormat) {
-        try {
-            return formatDate(new SimpleDateFormat(sourceFormat).parse(date));
-        } catch (ParseException e) {
-            return "";
+    // The source dates come as text in their own formats; one that none of them reads is left blank
+    private static String reformatDate(String date, String... sourceFormats) {
+        for (String sourceFormat : sourceFormats) {
+            try {
+                return formatDate(new SimpleDateFormat(sourceFormat).parse(date));
+            } catch (ParseException e) {
+                // try the next format
+            }
         }
+        return "";
     }
 }

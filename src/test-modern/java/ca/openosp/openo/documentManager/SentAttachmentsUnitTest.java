@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The contract: nothing at all without attachments; otherwise the "***Attached Files***" heading, a blank line,
  * one line per attachment and a closing blank line. A line is "eForm: ", "Doc: ", "Lab: ", "HRM: " or "Form: ", then
- * the name, the date as yyyy.MM.dd and "(ID: n) " followed by the
+ * the name, the date as yyyy.MM.dd (a document's read from yyyy-MM-dd or yyyy/MM/dd) and "(ID: n) " followed by the
  * line suffix (the email's attachment password, or nothing). Groups come as eForms, documents, labs, HRM reports,
  * then encounter forms; eForms, documents and HRM reports newest first, as the email note has always listed them.</p>
  *
@@ -101,7 +101,7 @@ class SentAttachmentsUnitTest extends OpenOUnitTestBase {
         sentAttachments.addForm(new PatientForm("FAKE Annual", 4, 3001, date(2026, 1, 18), date(2026, 1, 18)));
         sentAttachments.addHrmReport(hrmReport(7, "FAKE Discharge summary", date(2026, 6, 2)));
         sentAttachments.addLab(lab("88", "FAKE CBC", "HAEM", date(2026, 11, 20)));
-        sentAttachments.addDocument(document("15", "FAKE MRI head report", "2026/10/14"));
+        sentAttachments.addDocument(document("15", "FAKE MRI head report", "2026-10-14"));
         sentAttachments.addEForm(eForm(55, "FAKE Referral letter", null, date(2026, 7, 23)));
 
         assertThat(lines("")).isEqualTo("eForm: FAKE Referral letter 2026.07.23 (ID: 55) \n"
@@ -119,6 +119,16 @@ class SentAttachmentsUnitTest extends OpenOUnitTestBase {
 
         assertThat(lines("Password: FAKE1234")).isEqualTo("eForm: FAKE Referral letter 2026.07.23 (ID: 55) Password: FAKE1234\n"
                 + "Doc: FAKE MRI head report 2026.10.14 (ID: 15) Password: FAKE1234\n");
+    }
+
+    @Test
+    @DisplayName("should show a document's date whether it is held as yyyy-MM-dd, as EDocUtil gives it, or yyyy/MM/dd")
+    void shouldShowDocumentDate_whenEitherDocumentDateFormat() {
+        sentAttachments.addDocument(document("15", "FAKE MRI head report", "2026-10-14"));
+        sentAttachments.addDocument(document("16", "FAKE Holter monitor report", "2026/11/02"));
+
+        assertThat(lines("")).contains("Doc: FAKE MRI head report 2026.10.14 (ID: 15) \n")
+                .contains("Doc: FAKE Holter monitor report 2026.11.02 (ID: 16) \n");
     }
 
     @Test
