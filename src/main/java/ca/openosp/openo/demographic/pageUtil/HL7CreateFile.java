@@ -10,6 +10,8 @@ import ca.openosp.openo.util.StringUtils;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -70,6 +72,9 @@ public class HL7CreateFile {
     private static final SimpleDateFormat xmlTimezoneOffSetDateTime = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX");
     private static final SimpleDateFormat fullDateTime = new SimpleDateFormat("yyyyMMddHHmmss");
     private static final SimpleDateFormat fullDate = new SimpleDateFormat("yyyyMMdd");
+    private static final List<String> aliasForPathL7 = new ArrayList<>(
+            Arrays.asList("TRANSFHA", "FHAM", "LIFELABS", "EXCELLERIS", "BCB", "VPP-BCC", "SG", "CDC", "VPP-PHC", "VCH", "PATHL7", "VPP-CDC")
+    );
 
 
     /**
@@ -125,12 +130,13 @@ public class HL7CreateFile {
                     labType = StringUtils.noNull(firstLab.getLaboratoryName());
                 }
             }
-            if (labType.equalsIgnoreCase("LifeLabs") || labType.equalsIgnoreCase("MDS")) {
+
+            if (aliasForPathL7.contains(labType.toUpperCase())) {
+                LAB_TYPE = "PATHL7";
+            } else if (labType.equalsIgnoreCase("MDS")) {
                 LAB_TYPE = "MDS";
             } else if (labType.equalsIgnoreCase("Gamma") || labType.equalsIgnoreCase("GDML")) {
                 LAB_TYPE = "GDML";
-            } else if (labType.equalsIgnoreCase("PATHL7")) {
-                LAB_TYPE = "PATHL7";
             } else if (labType.equalsIgnoreCase("ExcellerisON")) {
                 LAB_TYPE = "ExcellerisON";
             }
@@ -230,7 +236,16 @@ public class HL7CreateFile {
             orderObservation = "1";
         }
 
-        return "OBR|" + orderObservation + "|101||" + lab.getLabTestCode() + "^" + lab.getTestNameReportedByLab() + "^0000^Imported Test Results|R|" + requisitionDate + "|" + collectionDate + "|||||||" + requisitionDate + "||||||||" + collectionDate + "||LAB|F|||";
+        String labTestCode = lab.getLabTestCode();
+        String testNameReportedByLab = lab.getTestNameReportedByLab();
+        if (!StringUtils.filled(labTestCode)) {
+            labTestCode = "000000";
+        }
+        // The test name from the file wins; the lab's own name is used when there is none
+        if (StringUtils.filled(lab.getTestName())) {
+            testNameReportedByLab = lab.getTestName();
+        }
+        return "OBR|" + orderObservation + "|101||" + labTestCode + "^" + testNameReportedByLab + "|R|" + requisitionDate + "|" + collectionDate + "|||||||" + requisitionDate + "||||||||" + collectionDate + "||LAB|F|||";
     }
 
     private String generateOBX(List<LaboratoryResultsDocument.LaboratoryResults> labs) {
@@ -293,7 +308,10 @@ public class HL7CreateFile {
             testResultStatus = "F";
         }
 
-        return "ORC|RE|" + lab.getAccessionNumber() + "|||" + testResultStatus + "||||||||||" + collectionDate;
+        // CML shows placer and filler numbers joined, so for CML the number stays in the placer field only
+        // PATHL7 reads its accession number from the filler field
+        String fillerOrderNumber = "CML".equals(LAB_TYPE) ? "" : lab.getAccessionNumber();
+        return "ORC|RE|" + lab.getAccessionNumber() + "|" + fillerOrderNumber + "||" + testResultStatus + "||||||||||" + collectionDate;
     }
 
     private String generatePID(Demographic demographic, LaboratoryResultsDocument.LaboratoryResults lab) {
