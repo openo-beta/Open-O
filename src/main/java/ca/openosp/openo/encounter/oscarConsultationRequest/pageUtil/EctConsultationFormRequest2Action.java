@@ -51,10 +51,9 @@ import ca.openosp.openo.documentManager.DocumentAttachmentManager;
 import com.itextpdf.text.DocumentException;
 import ca.openosp.openo.documentManager.EDoc;
 import ca.openosp.openo.documentManager.EDocUtil;
+import ca.openosp.openo.fax.action.ConsultationFaxWindow;
 import ca.openosp.openo.fax.core.FaxRecipient;
-import ca.openosp.openo.managers.FaxManager.TransactionType;
 import ca.openosp.OscarProperties;
-import ca.openosp.openo.encounter.data.EctFormData;
 import ca.openosp.openo.lab.ca.all.pageUtil.LabPDFCreator;
 import ca.openosp.openo.lab.ca.on.CommonLabResultData;
 import ca.openosp.openo.lab.ca.on.LabResultData;
@@ -106,7 +105,6 @@ public class EctConsultationFormRequest2Action extends ActionSupport {
         String[] attachedForms = this.getFormNo();
         String[] attachedEForms = this.geteFormNo();
         String[] attachedHRMDocuments = this.getHrmNo();
-        List<String> documents = new ArrayList<String>();
 
         if (appointmentPm.equals("PM") && Integer.parseInt(appointmentHour) < 12) {
             appointmentHour = Integer.toString(Integer.parseInt(appointmentHour) + 12);
@@ -433,64 +431,10 @@ public class EctConsultationFormRequest2Action extends ActionSupport {
             }
 
 
-            // call-back document descriptions into documents parameter.
-            List<EDoc> attachedDocumentList = EDocUtil.listDocs(loggedInInfo, demographicNo, requestId, EDocUtil.ATTACHED);
-            CommonLabResultData commonLabResultData = new CommonLabResultData();
-            List<LabResultData> attachedLabList = commonLabResultData.populateLabResultsData(loggedInInfo, demographicNo, requestId, CommonLabResultData.ATTACHED);
-
-            List<EctFormData.PatientForm> attachedFormsList = consultationManager.getAttachedForms(loggedInInfo, Integer.parseInt(requestId), Integer.parseInt(demographicNo));
-
-            List<EFormData> attachedEFormsList = consultationManager.getAttachedEForms(requestId);
-
-            ArrayList<HashMap<String, ? extends Object>> attachedHRMDocumentsList = consultationManager.getAttachedHRMDocuments(loggedInInfo, demographicNo, requestId);
-
-            if (attachedDocumentList != null) {
-                for (EDoc documentItem : attachedDocumentList) {
-                    String description = documentItem.getDescription();
-                    if (description == null || description == "") {
-                        description = documentItem.getFileName();
-                    }
-                    documents.add(description);
-                }
-            }
-
-            if (attachedLabList != null) {
-                for (LabResultData labResultData : attachedLabList) {
-                    documents.add(labResultData.getDisciplineDisplayString());
-                }
-            }
-
-            if (attachedFormsList != null && !attachedFormsList.isEmpty()) {
-                for (EctFormData.PatientForm attachedForm : attachedFormsList) {
-                    documents.add(attachedForm.formName);
-                }
-            }
-
-            if (attachedEFormsList != null && !attachedEFormsList.isEmpty()) {
-                for (EFormData attachedEForm : attachedEFormsList) {
-                    documents.add(attachedEForm.getFormName());
-                }
-            }
-
-            if (attachedHRMDocumentsList != null && !attachedHRMDocumentsList.isEmpty()) {
-                for (HashMap<String, ? extends Object> attachedHRMDocument : attachedHRMDocumentsList) {
-                    documents.add(attachedHRMDocument.get("name") + "");
-                }
-            }
-
 			List<FaxConfig>	accounts = faxManager.getFaxGatewayAccounts(loggedInInfo);
+			ConsultationFaxWindow.prepare(request, loggedInInfo, requestId, demographicNo, accounts, this.getFaxAccount(),
+					this.getLetterheadFax(), copytoRecipients);
 
-			// fax number that will display on the letterhead
-	        request.setAttribute("letterheadFax", this.getLetterheadFax());
-			// fax account that will be used to send the fax
-			request.setAttribute("faxAccount", this.getFaxAccount());
-		  	request.setAttribute("documents", documents);			
-			request.setAttribute("copyToRecipients", copytoRecipients);
-			request.setAttribute("reqId", requestId);
-			request.setAttribute("accounts", accounts);
-			request.setAttribute("transactionType", TransactionType.CONSULTATION.name());
-			request.setAttribute("transType", "consultRequest");
-			
 			return "fax";
 			
 		} 

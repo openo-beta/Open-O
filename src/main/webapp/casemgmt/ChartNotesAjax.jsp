@@ -97,6 +97,9 @@
 
     EmailManager emailManager = SpringUtils.getBean(EmailManager.class);
 EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManager.class);
+    // A Fax Note's View reopens the fax window, so it shows only to users who can open that window
+    SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
+    boolean canOpenFaxWindow = securityInfoManager.hasPrivilege(loggedInInfo, "_fax", SecurityInfoManager.READ, null);
 
     String pId = (String) session.getAttribute("case_program_id");
     Program program = null;
@@ -212,7 +215,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
                 continue;
             }
 
-			if (cmNote.isEmailNote())
+			if (cmNote.isEmailNote() || cmNote.isFaxNote())
 			{
 				fullTxtFormat.add(Boolean.TRUE);
                 continue;
@@ -435,7 +438,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
             <%
                 if (note.getRemoteFacilityId() == null) // always display full note for remote notes
                 {
-                    if (note.isDocument() || note.isCpp() || note.isEformData() || note.isEncounterForm() || note.isInvoice() || note.isEmailNote()) {
+                    if (note.isDocument() || note.isCpp() || note.isEformData() || note.isEncounterForm() || note.isInvoice() || note.isEmailNote() || note.isFaxNote()) {
                         // blank if so it never displays min/max icon for documents
                     } else if (fulltxt) {
             %>
@@ -470,7 +473,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
             <%
                 }
 
-                if (!note.isDocument() && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote()) {
+                if (!note.isDocument() && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote() && !note.isFaxNote()) {
 
             %>
             <div class="note-control" title="<fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.print.title"/>" id='print<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>'
@@ -481,7 +484,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
                 if (!note.isDocument() && !note.isRxAnnotation()) {
                     // only allow editing for local notes
                     // also disallow editing of cpp's inline (can be edited in the cpp area)
-                    if (note.getRemoteFacilityId() == null && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote()) {
+                    if (note.getRemoteFacilityId() == null && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote() && !note.isFaxNote()) {
                         if (!note.isReadOnly()) {
             %>
             <div class="note-control" title="<fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.edit.msgEdit"/>" id="edit<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>"
@@ -630,9 +633,15 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
                    href="javascript:void(0)" onclick="<%=url%>"><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.view"/></a>
             </div>
             <%
-            } else if (note.isEmailNote()) {
-                String url = "viewEmailByLogId(1100,1000,'" + request.getContextPath() + "/admin/ManageEmails.do?method=resendEmail&logId=" + Encode.forUriComponent(String.valueOf(dispDocNo)) + "');" + "return false;";
-							// email notes get their collapse/expand button here, in the bar like the other notes
+            } else if (note.isEmailNote() || note.isFaxNote()) {
+                // View reopens the email or fax window as it was sent, ready to send again
+                String url = null;
+                if (note.isEmailNote()) {
+                    url = "viewEmailByLogId(1100,1000,'" + request.getContextPath() + "/admin/ManageEmails.do?method=resendEmail&logId=" + Encode.forUriComponent(String.valueOf(dispDocNo)) + "');" + "return false;";
+                } else if (canOpenFaxWindow) {
+                    url = "reopenFaxWindow('" + request.getContextPath() + "/fax/faxAction.do?method=reopenFax&noteId=" + Encode.forUriComponent(String.valueOf(noteId)) + "');" + "return false;";
+                }
+							// email and fax notes get their collapse/expand button here, in the bar like the other notes
 							if (fulltxt) {
 								%>
             <div class="note-control" title="<fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.MinDisplay.title"/>" id='quitImg<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>'
@@ -646,14 +655,16 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
                  name="fullViewTrigger" onclick="fullView(event)"><%=ICON_EXPAND%></div>
                                <%
                             }
+                            if (url != null) {
                             %>
             <div class="view-links" style="<%=(isMagicNote)?(bgColour):""%>">
                 <a class="links" title="<fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.view.docView"/>" id="view<%=globalNoteId%>"
                    href="javascript:void(0);" onclick="<%=url%>"><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.view"/> </a>
             </div>
             <%
+                            }
                 }
-                if (!note.isDocument() && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote()) {
+                if (!note.isDocument() && !note.isCpp() && !note.isEformData() && !note.isEncounterForm() && !note.isInvoice() && !note.isEmailNote() && !note.isFaxNote()) {
                     String atbname = "anno" + String.valueOf(new Date().getTime());
                     String addr = request.getContextPath() + "/annotation/annotation.jsp?atbname=" + atbname + "&table_id=" + String.valueOf(note.getNoteId()) + "&display=EChartNote&demo=" + demographicNo;
             %>
@@ -668,7 +679,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
 
 							<div id="wrapper<%=globalNoteId%>" style="<%=(note.isDocument()||note.isCpp()||note.isEformData()||note.isEncounterForm()||note.isInvoice())?(bgColour):""%>">
                     <%-- render the note contents here --%>
-			  				<div id="txt<%=globalNoteId%>" name="<%=(note.isCpp()||note.isEmailNote())?"expandableReadonlyNoteText":""%>">
+			  				<div id="txt<%=globalNoteId%>" name="<%=(note.isCpp()||note.isEmailNote()||note.isFaxNote())?"expandableReadonlyNoteText":""%>">
 
                     <%=noteStr%>
                 </div> <!-- end of txt<%=globalNoteId%> -->
@@ -736,12 +747,12 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
             <%
                 }
             %>
-							<div id="sig<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>" class="sig" style="<%=Encode.forHtmlAttribute(String.valueOf(note.isEmailNote() || note.isRxAnnotation()?(bgColour):""))%>">
-								<div id="sumary<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>" style="<%=note.isEmailNote() || note.isRxAnnotation()?"color: #FFF !important":""%>">
+							<div id="sig<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>" class="sig" style="<%=Encode.forHtmlAttribute(String.valueOf(note.isEmailNote() || note.isFaxNote() || note.isRxAnnotation()?(bgColour):""))%>">
+								<div id="sumary<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>" style="<%=note.isEmailNote() || note.isFaxNote() || note.isRxAnnotation()?"color: #FFF !important":""%>">
                     <div id="observation<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>" style="float: right; margin-right: 3px;">
                         <label for="obs<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>"><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.encounterDate.title"/>:&nbsp;</label>
                         <span id="obs<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>"><%=Encode.forHtml(String.valueOf(DateUtils.getDate(note.getObservationDate(), dateFormat, request.getLocale())))%></span>&nbsp;
-                        <%if (!note.isEmailNote()) {%>
+                        <%if (!note.isEmailNote() && !note.isFaxNote()) {%>
                             <label for="history<%=Encode.forHtmlAttribute(String.valueOf(globalNoteId))%>"><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.noteRev.title"/></label>
                         <%
                             if (rev != null) {
@@ -760,7 +771,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
 
 
 
-									<%if (!note.isEmailNote()) {%>
+									<%if (!note.isEmailNote() && !note.isFaxNote()) {%>
                     <div>
                         <span style="float: left;"><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.editors.title"/>:</span>
                         <ul style="list-style: none inside none; margin: 0;">
@@ -803,7 +814,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
                     </div>
                     <% } %>
 
-									<%if (!note.isEmailNote()) {%>
+									<%if (!note.isEmailNote() && !note.isFaxNote()) {%>
                     <div style="clear: right; margin-right: 3px; float: right;">
                         <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.encType.title"/>:&nbsp;
                         <span id="encType<%=globalNoteId%>"><%=note.getEncounterType().equals("") ? "" : "&quot;" + note.getEncounterType() + "&quot;"%></span>
@@ -837,6 +848,10 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
 									<div>
 										Email Note
 									</div>
+									<%} else if (note.isFaxNote()) {%>
+									<div>
+										Fax Note
+									</div>
 									<%}%>
                 </div> <!-- end of div summary<%=globalNoteId%> -->
             </div> <!-- end of div sig<%=globalNoteId%> -->
@@ -863,7 +878,7 @@ EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManage
             if (false) {
                 lockedNotes.add(note.getNoteId());
 			}
-			else if (!fulltxt && !note.isDocument() && !note.isEformData() && !note.isEncounterForm() && !note.isRxAnnotation() && !note.isInvoice() && !note.isEmailNote())
+			else if (!fulltxt && !note.isDocument() && !note.isEformData() && !note.isEncounterForm() && !note.isRxAnnotation() && !note.isInvoice() && !note.isEmailNote() && !note.isFaxNote())
 			{
 				%><script> Element.observe('n<%=note.getNoteId()%>', 'click', fullView); </script><%
                     unLockedNotes.add(note.getNoteId());

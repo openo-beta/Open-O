@@ -1744,6 +1744,14 @@ function updateCPPNote() {
         }
     }
 
+    // A Fax Note's View: the fax window, sized as the document view opens it, one window for all reopened faxes
+    function reopenFaxWindow(url) {
+        var faxWindow = window.open(url, "reopenFax", "width=1000,height=900");
+        if (faxWindow != null) {
+            faxWindow.focus();
+        }
+    }
+
 //this func fires only if maximize button is clicked
     function fullView(e) {
         var id = clickedNoteElementId(e);

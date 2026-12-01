@@ -602,7 +602,7 @@ public class CaseManagementManagerImpl implements CaseManagementManager {
     }
 
     @Override
-    public List getLinkByNote(Long noteId) {
+    public List<CaseManagementNoteLink> getLinkByNote(Long noteId) {
         return this.caseManagementNoteLinkDAO.getLinkByNote(noteId);
     }
 

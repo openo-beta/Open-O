@@ -15,6 +15,7 @@ import ca.openosp.openo.commn.model.ConsultationRequest;
 import ca.openosp.openo.commn.model.EFormData;
 import ca.openosp.openo.commn.model.EFormDocs;
 import ca.openosp.openo.hospitalReportManager.HRMUtil;
+import ca.openosp.openo.hospitalReportManager.model.HRMDocument;
 import ca.openosp.openo.commn.model.enumerator.DocumentType;
 import ca.openosp.openo.documentManager.data.AttachmentLabResultData;
 import ca.openosp.openo.documentManager.data.TicklerAttachmentData;
@@ -601,6 +602,44 @@ public class DocumentAttachmentManagerImpl implements DocumentAttachmentManager 
         attachFormPDFs(request, response, attachedForms, pdfDocumentList);
 
         return concatPDF(pdfDocumentList);
+    }
+
+    @Override
+    public SentAttachments listConsultationAttachments(LoggedInInfo loggedInInfo, String requestId, String demographicNo) {
+        // The same lookups as renderConsultationFormWithAttachments
+        SentAttachments sentAttachments = new SentAttachments();
+        consultationManager.getAttachedEForms(requestId).forEach(sentAttachments::addEForm);
+        EDocUtil.listDocs(loggedInInfo, demographicNo, requestId, EDocUtil.ATTACHED).forEach(sentAttachments::addDocument);
+        new CommonLabResultData().populateLabResultsData(loggedInInfo, demographicNo, requestId, CommonLabResultData.ATTACHED)
+                .forEach(sentAttachments::addLab);
+        addHrmReports(loggedInInfo, consultationManager.getAttachedHRMDocuments(loggedInInfo, demographicNo, requestId), sentAttachments);
+        consultationManager.getAttachedForms(loggedInInfo, Integer.parseInt(requestId), Integer.parseInt(demographicNo))
+                .forEach(sentAttachments::addForm);
+        return sentAttachments;
+    }
+
+    @Override
+    public SentAttachments listEFormAttachments(LoggedInInfo loggedInInfo, String fdid, String demographicNo) {
+        // The same lookups as renderEFormWithAttachments
+        SentAttachments sentAttachments = new SentAttachments();
+        EFormUtil.listPatientEformsCurrentAttachedToEForm(fdid).forEach(sentAttachments::addEForm);
+        EDocUtil.listDocsAttachedToEForm(loggedInInfo, demographicNo, fdid, EDocUtil.ATTACHED).forEach(sentAttachments::addDocument);
+        new CommonLabResultData().populateLabResultsDataEForm(loggedInInfo, demographicNo, fdid, CommonLabResultData.ATTACHED)
+                .forEach(sentAttachments::addLab);
+        addHrmReports(loggedInInfo, eformDataManager.getHRMDocumentsAttachedToEForm(loggedInInfo, fdid, demographicNo), sentAttachments);
+        eformDataManager.getFormsAttachedToEForm(loggedInInfo, fdid, demographicNo).forEach(sentAttachments::addForm);
+        return sentAttachments;
+    }
+
+    // The attached HRM reports come as display maps; the note names each report as the email note does
+    private static void addHrmReports(LoggedInInfo loggedInInfo, List<HashMap<String, ? extends Object>> attachedHrmReports,
+                                      SentAttachments sentAttachments) {
+        for (HashMap<String, ? extends Object> attachedHrmReport : attachedHrmReports) {
+            HRMDocument hrmReport = HRMUtil.getHRMDocumentById(loggedInInfo, (Integer) attachedHrmReport.get("id"));
+            if (hrmReport != null) {
+                sentAttachments.addHrmReport(hrmReport);
+            }
+        }
     }
 
     public Integer saveEFormAsEDoc(HttpServletRequest request, HttpServletResponse response) throws PDFGenerationException {

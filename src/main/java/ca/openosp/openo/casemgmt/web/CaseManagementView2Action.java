@@ -1574,6 +1574,7 @@ public class CaseManagementView2Action extends ActionSupport {
         String ticklerNoteColour = "color:#" + blackColour + ";background-color:#" + Colour.getInstance().ticklerNotes + ";";
         String externalNoteColour = "color:#" + blackColour + ";background-color:#" + Colour.getInstance().externalNotes + ";";
         String emailNoteColour = "color:#" + blackColour + ";background-color:#" + Colour.getInstance().emailNotes + ";";
+        String faxNoteColour = "color:#" + blackColour + ";background-color:#" + Colour.getInstance().faxNotes + ";";
         String bgColour = "color:#000000;background-color:#CCCCFF;";
 
         if (noteDisplay.isCpp()) {
@@ -1595,6 +1596,8 @@ public class CaseManagementView2Action extends ActionSupport {
             bgColour = invoiceColour;
         } else if (noteDisplay.isEmailNote()) {
             bgColour = emailNoteColour;
+        } else if (noteDisplay.isFaxNote()) {
+            bgColour = faxNoteColour;
         }
 
         return (bgColour);

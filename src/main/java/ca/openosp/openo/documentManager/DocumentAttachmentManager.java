@@ -174,6 +174,30 @@ public interface DocumentAttachmentManager {
     public void mergeAttachedIntoSections(LoggedInInfo loggedInInfo, List<EDoc> attachedDocs, List<EFormData> attachedEForms, AttachmentSections sections);
 
     /**
+     * Lists the attachments {@link #renderConsultationFormWithAttachments(HttpServletRequest, HttpServletResponse)}
+     * puts in a consultation request's fax, for the Fax Note's "Attached Files".
+     *
+     * @param loggedInInfo  LoggedInInfo the current user's session
+     * @param requestId     String the consultation request id
+     * @param demographicNo String the patient's demographic number
+     * @return SentAttachments the consultation request's attached eForms, documents, labs, HRM reports and encounter forms
+     * @since 2026-11-30
+     */
+    public SentAttachments listConsultationAttachments(LoggedInInfo loggedInInfo, String requestId, String demographicNo);
+
+    /**
+     * Lists the attachments {@link #renderEFormWithAttachments(HttpServletRequest, HttpServletResponse)} puts in an
+     * eForm's fax, for the Fax Note's "Attached Files".
+     *
+     * @param loggedInInfo  LoggedInInfo the current user's session
+     * @param fdid          String the eForm data id
+     * @param demographicNo String the patient's demographic number
+     * @return SentAttachments the eForm's attached eForms, documents, labs, HRM reports and encounter forms
+     * @since 2026-11-30
+     */
+    public SentAttachments listEFormAttachments(LoggedInInfo loggedInInfo, String fdid, String demographicNo);
+
+    /**
      * Returns the EDocs currently attached to a consultation request, or an empty
      * list when {@code requestId} is absent or the consultation isn't this patient's.
      * Used by the attachment-dialog flow to render pre-checked and cross-provider

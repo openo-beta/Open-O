@@ -137,7 +137,7 @@ public interface CaseManagementManager {
 
     public CaseManagementNoteLink getNoteLink(Long id);
 
-    public List getLinkByNote(Long noteId);
+    public List<CaseManagementNoteLink> getLinkByNote(Long noteId);
 
     public CaseManagementNoteLink getLatestLinkByNote(Long noteId);
 
