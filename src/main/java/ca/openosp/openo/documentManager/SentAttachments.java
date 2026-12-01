@@ -126,7 +126,8 @@ public class SentAttachments {
             String name = StringUtils.isNullOrEmpty(lab.getLabel()) ? lab.getDiscipline() : lab.getLabel();
             name = StringUtils.isNullOrEmpty(name) ? "UNLABELLED" : name;
             note.append("Lab: ").append(name).append(" ");
-            note.append(reformatDate(lab.getDateObjFormated(), "yyyy-MM-dd")).append(" ");
+            // getDateObj reads an HL7 lab's date from its text; until then the date getDateObjFormated uses is empty
+            note.append(formatDate(lab.getDateObj())).append(" ");
             appendIdAndSuffix(note, lab.getSegmentID(), lineSuffix);
         }
     }

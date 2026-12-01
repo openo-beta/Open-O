@@ -162,6 +162,18 @@ class SentAttachmentsUnitTest extends OpenOUnitTestBase {
     }
 
     @Test
+    @DisplayName("should show an HL7 lab's date from its date text when it is the only lab")
+    void shouldShowLabDate_whenOnlyHl7LabAttached() {
+        LabResultData lab = new LabResultData(LabResultData.HL7TEXT);
+        lab.setSegmentID("32");
+        lab.discipline = "URINALYSIS";
+        lab.dateTime = "2023-06-09 09:49:00";
+        sentAttachments.addLab(lab);
+
+        assertThat(lines("")).isEqualTo("Lab: URINALYSIS 2023.06.09 (ID: 32) \n");
+    }
+
+    @Test
     @DisplayName("should leave out an encounter form's date when it was never edited")
     void shouldLeaveOutFormDate_whenNeverEdited() {
         sentAttachments.addForm(new PatientForm("FAKE Annual", 4, 3001, date(2026, 1, 18), null));
