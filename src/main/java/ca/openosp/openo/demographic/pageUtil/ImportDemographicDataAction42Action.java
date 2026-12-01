@@ -4940,7 +4940,25 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         providerLabRoutingQueue.put("0", new ProviderLabRoutingModel("0", labNo, "N", reviewerComment.toString(), new Date(), "HL7"));
                     }
 
-                    providerLabRoutingDao.batchPersist(new ArrayList<>(providerLabRoutingQueue.values()));
+                    // The first entry replaces the routing row the lab parser wrote, so the lab is not routed twice.
+                    // That row is updated by lab number AND lab type: a document can have the same number.
+                    // Further reviewers, and labs the parser did not route, are added as new rows.
+                    List<ProviderLabRoutingModel> providerLabRoutings = new ArrayList<>(providerLabRoutingQueue.values());
+                    List<ProviderLabRoutingModel> parserRoutings = providerLabRoutingDao.findAllLabRoutingByIdandType(labNo, "HL7");
+                    if (parserRoutings.isEmpty()) {
+                        providerLabRoutingDao.batchPersist(providerLabRoutings);
+                    } else {
+                        ProviderLabRoutingModel first = providerLabRoutings.get(0);
+                        ProviderLabRoutingModel parserRouting = parserRoutings.get(0);
+                        parserRouting.setProviderNo(first.getProviderNo());
+                        parserRouting.setStatus(first.getStatus());
+                        parserRouting.setComment(first.getComment());
+                        parserRouting.setTimestamp(first.getTimestamp());
+                        providerLabRoutingDao.merge(parserRouting);
+                        if (providerLabRoutings.size() > 1) {
+                            providerLabRoutingDao.batchPersist(new ArrayList<>(providerLabRoutings.subList(1, providerLabRoutings.size())));
+                        }
+                    }
 
                 }
 
