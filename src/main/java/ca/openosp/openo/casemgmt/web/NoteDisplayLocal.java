@@ -173,6 +173,7 @@ public class NoteDisplayLocal implements NoteDisplay {
         return (caseManagementNote.isEmailNote());
     }
 
+    @Override
     public boolean isFaxNote() {
         return caseManagementNote.isFaxNote();
     }
