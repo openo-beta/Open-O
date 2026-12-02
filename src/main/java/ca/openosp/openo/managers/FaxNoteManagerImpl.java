@@ -74,7 +74,8 @@ public class FaxNoteManagerImpl implements FaxNoteManager {
     @Autowired
     private FaxClientLogDao faxClientLogDao;
 
-    // One transaction, so a note is never left without the links that make it a Fax Note
+    // The note and its links save outside this transaction (the case management DAOs don't join it), as for the
+    // Email Note: a failed link leaves the note in the chart as a plain note
     @Override
     @Transactional
     public void addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, int transactionId, int demographicNo,
