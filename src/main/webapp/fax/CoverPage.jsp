@@ -331,7 +331,7 @@
 								  				<label></label>
 											      <input type="text" class="form-control" value="<e:forHtmlAttribute value='${ recipient.name }' /> <e:forHtmlAttribute value='${ recipient.fax }' />" disabled/>
 											      <span class="input-group-btn">
-											        <button class="btn btn-danger" type="button">
+											        <button class="btn btn-danger" type="button" onclick="removeRecipient(this)">
 											        	<span class="glyphicon glyphicon-remove"></span>
 											        </button>
 											      </span>
