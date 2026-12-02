@@ -2452,13 +2452,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 drug.setETreatmentType(medArray[i].getTreatmentType());
                 //no need: DrugReason drugReason = new DrugReason();
 
-                drug.setRxStatus(medArray[i].getPrescriptionStatus());
-
                 String nosub = medArray[i].getSubstitutionNotAllowed();
-                if (nosub != null && "Y".equals(nosub)) drug.setNoSubs(nosub.equalsIgnoreCase("Y"));
+                if ("Y".equalsIgnoreCase(nosub)) drug.setNoSubs(nosub.equalsIgnoreCase("Y"));
 
                 String non_auth = medArray[i].getNonAuthoritativeIndicator();
-                if (non_auth != null && "Y".equals(non_auth)) drug.setNonAuthoritative(non_auth.equalsIgnoreCase("Y"));
+                if ("Y".equalsIgnoreCase(non_auth)) drug.setNonAuthoritative(non_auth.equalsIgnoreCase("Y"));
                 //  else  err_data.add("Error! No non-authoritative indicator for Medications & Treatments ("+(i+1)+")");
 
                 drug.setDispenseInterval(medArray[i].getDispenseInterval() != null ? medArray[i].getDispenseInterval() : "");
@@ -2484,7 +2482,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     drug.setUnit("tab");
 
                 drug.setDemographicId(Integer.valueOf(demographicNo));
+
                 drug.setArchived(false);
+                String rxStatus = medArray[i].getPrescriptionStatus();
+                if (StringUtils.filled(rxStatus)) {
+                    drug.setRxStatus(rxStatus);
+                    drug.setArchived(!("active".equalsIgnoreCase(rxStatus) || "a".equalsIgnoreCase(rxStatus)));
+                    if (drug.isArchived()) {
+                        drug.setArchivedReason(rxStatus);
+                        drug.setArchivedDate(new Date());
+                    }
+                }
 
                 boolean custom = false;
                 if (!StringUtils.isNullOrEmpty(medArray[i].getDrugIdentificationNumber())) {
