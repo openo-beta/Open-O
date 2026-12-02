@@ -28,19 +28,19 @@ class UtilAddHeadingUnitTest extends OpenOUnitTestBase {
     @Test
     @DisplayName("should write heading, label and value in square brackets")
     void shouldReturnBracketedHeading_whenValueGiven() {
-        assertThat(Util.addHeading("Lab", " Test ", "Glucose")).isEqualTo("[Lab .: TestGlucose]\n");
+        assertThat(Util.addHeading("Lab", " Test ", "Glucose")).isEqualTo("[Lab .: Test: Glucose]");
     }
 
     @Test
     @DisplayName("should write only the heading when the value is empty")
     void shouldReturnHeadingOnly_whenValueEmpty() {
-        assertThat(Util.addHeading("Lab", "Test: ", "")).isEqualTo("[Lab .: ]\n");
-        assertThat(Util.addHeading("Lab", "Test: ", null)).isEqualTo("[Lab .: ]\n");
+        assertThat(Util.addHeading("Lab", "Test: ", "")).isEqualTo("[Lab .: ]");
+        assertThat(Util.addHeading("Lab", "Test: ", null)).isEqualTo("[Lab .: ]");
     }
 
     @Test
     @DisplayName("should treat missing heading and label as empty")
     void shouldTreatNullAsEmpty_whenHeadingAndLabelMissing() {
-        assertThat(Util.addHeading(null, null, "Glucose")).isEqualTo("[ .: Glucose]\n");
+        assertThat(Util.addHeading(null, null, "Glucose")).isEqualTo("[ .: : Glucose]");
     }
 }

@@ -96,14 +96,14 @@ public class Util {
      * @param baseStr String the heading text, may be null
      * @param label String the label put before the value, may be null
      * @param addStr String the value; when empty only the heading is written
-     * @return String the heading as "[base .: labelvalue]" followed by a new line
+     * @return String the heading as "[base .: label: value]", without a new line
      * @since 2026-09-02
      */
     static public String addHeading(String baseStr, String label, String addStr) {
         String newStr = StringUtils.noNull(baseStr);
         newStr += " .: ";
-        newStr += StringUtils.filled(addStr) ? StringUtils.noNull(label).trim() + addStr : "";
-        return "[" + newStr + "]\n";
+        newStr += StringUtils.filled(addStr) ? StringUtils.noNull(label).trim() + ": " + addStr : "";
+        return "[" + newStr + "]";
     }
 
     static public String addSummary(String label, String item) {
