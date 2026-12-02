@@ -71,7 +71,8 @@ public interface FaxManager {
      * @param documentNo int the document number to fax
      * @param demographicNo int the patient the document must be linked to
      * @return Path the temporary PDF to preview and fax
-     * @throws SecurityException if the user may not read the patient's documents or open the patient's record
+     * @throws SecurityException if the user may not read eChart documents or the patient's documents, or open the
+     *                           patient's record
      * @throws PDFGenerationException a {@link ca.openosp.openo.commn.exception.DocumentNotSendableException}
      *                                if the document is missing, deleted or not linked to this patient, with a
      *                                reason written for staff; otherwise if it isn't a PDF or an image, or can't be read

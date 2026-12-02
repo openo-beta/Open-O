@@ -43,20 +43,25 @@ public interface DocumentManager {
     public Integer getLinkedDemographicNo(LoggedInInfo loggedInInfo, Integer documentId);
 
     /**
-     * Returns the patient a document can be faxed or emailed for: the patient it is filed to.
+     * Checks that a document can be faxed or emailed for a patient: the patient the document view showed.
      *
-     * <p>This is the one rule for sending a document from the document view. The document must exist,
-     * be filed to a patient whose record the user may open, and not be deleted. The deleted check comes
-     * after the access checks, so a user who can't open the patient learns nothing about the document.</p>
+     * <p>This is the one rule for sending a document from the document view. The user must have the eChart
+     * documents right ({@code _newCasemgmt.documents} read) that rendering the document needs. The document must
+     * exist, be filed to a patient whose record the user may open, not be deleted, and still be filed to the given
+     * patient, whose details the view showed (it may have been moved to another chart from another window since).
+     * The deleted and other-patient checks come after the access checks, so a user who can't open the patient
+     * learns nothing about the document.</p>
      *
      * @param loggedInInfo LoggedInInfo the current user's session information
      * @param document Document the document the caller loaded, or null when it wasn't found
-     * @return int the patient's demographic number
-     * @throws DocumentNotSendableException if the document is missing, deleted or not filed to a patient
-     * @throws SecurityException if the user may not read this patient's documents or open the patient's record
+     * @param demographicNo int the patient the document view showed, whom the fax or email is for
+     * @throws DocumentNotSendableException if the document is missing, deleted, not filed to a patient, or filed
+     *                                      to a patient other than the given one
+     * @throws SecurityException if the user may not read eChart documents or this patient's documents, or open the
+     *                           patient's record
      * @since 2026-11-25
      */
-    public int getSendableDemographicNo(LoggedInInfo loggedInInfo, Document document) throws DocumentNotSendableException;
+    public void checkSendable(LoggedInInfo loggedInInfo, Document document, int demographicNo) throws DocumentNotSendableException;
 
     /**
      * Creates a document and saves it to the provided demographic

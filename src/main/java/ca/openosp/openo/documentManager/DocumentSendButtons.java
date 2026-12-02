@@ -39,6 +39,7 @@ public record DocumentSendButtons(String faxBlockedReason, String emailBlockedRe
     static final String EMAIL_NOT_SET_UP = "Consent or Sender Details Not Configured";
     static final String NO_FAX_RIGHT = "You don't have permission to send faxes";
     static final String NO_EMAIL_RIGHT = "You don't have permission to send emails";
+    static final String NO_DOCUMENT_RIGHT = "You don't have permission to send documents";
     static final String UNLINKED = "Link this document to a patient to fax or email it";
     static final String NO_PATIENT_ACCESS = "You don't have access to this patient's record";
     static final String UNAVAILABLE = "Fax and Email are unavailable for this document";
@@ -51,10 +52,11 @@ public record DocumentSendButtons(String faxBlockedReason, String emailBlockedRe
      *
      * <p>A greyed-out button gets one reason, checked in this order: the document is deleted; it is neither a PDF
      * nor an image; the clinic hasn't set up faxing or email; the user doesn't have the write right needed to
-     * send; the document isn't filed to a patient; the user can't open that patient's record. The last is the
-     * rule the fax and email windows apply ({@link DocumentManager#getSendableDemographicNo}), and Email also
-     * needs the right to read the patient's details, which the email window shows. The patient's email details
-     * are looked up only when Email can be used.</p>
+     * send; the user doesn't have the eChart documents right that rendering the document needs; the document
+     * isn't filed to a patient; the user can't open that patient's record. The documents right and the last two
+     * are part of the rule the fax and email windows apply ({@link DocumentManager#checkSendable}), and Email
+     * also needs the right to read the patient's details, which the email window shows. The patient's email
+     * details are looked up only when Email can be used.</p>
      *
      * @param loggedInInfo LoggedInInfo the logged-in user
      * @param document EDoc the document the view shows
@@ -69,14 +71,19 @@ public record DocumentSendButtons(String faxBlockedReason, String emailBlockedRe
 
         String documentReason = document.getStatus() == Document.STATUS_DELETED ? DELETED
                 : document.isPrintable() ? null : NOT_PDF_OR_IMAGE;
+        // The right DocumentManager.renderDocument needs to build the PDF that is sent
+        String documentRightReason = securityInfoManager.hasPrivilege(loggedInInfo, "_newCasemgmt.documents",
+                SecurityInfoManager.READ, null) ? null : NO_DOCUMENT_RIGHT;
 
         String faxBlockedReason = firstReason(documentReason,
                 FaxManager.isEnabled() ? null : NO_FAX_SENDERS,
                 hasWriteRight(securityInfoManager, loggedInInfo, "_fax") ? null : NO_FAX_RIGHT,
+                documentRightReason,
                 patientReason(securityInfoManager, loggedInInfo, demographicNo, false));
         String emailBlockedReason = firstReason(documentReason,
                 emailComposeManager.isEmailEnabled() ? null : EMAIL_NOT_SET_UP,
                 hasWriteRight(securityInfoManager, loggedInInfo, "_email") ? null : NO_EMAIL_RIGHT,
+                documentRightReason,
                 patientReason(securityInfoManager, loggedInInfo, demographicNo, true));
         if (emailBlockedReason != null) {
             return new DocumentSendButtons(faxBlockedReason, emailBlockedReason, demographicNo, false, "", "");

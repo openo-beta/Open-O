@@ -74,8 +74,10 @@ function showSendButtons(docId, sendButtons) {
 
     showSendButton('emailBtn_' + docId, sendButtons.emailBlockedReason, 'Email this document to the patient', () => {
         if (confirmEmailRecipient(sendButtons)) {
+            // The patient whose consent was just checked; the email window refuses if the document has moved since
             popup(900, 1000, contextpath + '/email/emailComposeAction.do?method=prepareComposeDocumentMailer&documentNo='
-                + encodeURIComponent(docId), 'emailDocument' + docId);
+                + encodeURIComponent(docId) + '&demographicNo=' + encodeURIComponent(sendButtons.demographicNo),
+                'emailDocument' + docId);
         }
     });
 }

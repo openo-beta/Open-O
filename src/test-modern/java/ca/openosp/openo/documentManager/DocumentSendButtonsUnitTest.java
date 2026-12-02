@@ -31,7 +31,8 @@ import static org.mockito.Mockito.when;
  *
  * <p>The contract: a greyed-out button shows one reason, checked in this order: the document is deleted; it is
  * neither a PDF nor an image; the clinic hasn't set up sending (no active fax account, or email not set up); the
- * user doesn't have the write right to send; it isn't filed to a patient; the user can't open that patient's record
+ * user doesn't have the write right to send; the user doesn't have the eChart documents right that the fax and
+ * email windows need to render the document; it isn't filed to a patient; the user can't open that patient's record
  * (document read for the patient and chart access, as the fax and email windows require; Email also needs the
  * patient read right). "Unlinked" comes after the reasons that saving a patient won't fix. The patient's email
  * address and consent are looked up only when Email can be used. The JSON keeps every field, nulls included,
@@ -71,6 +72,7 @@ class DocumentSendButtonsUnitTest extends OpenOUnitTestBase {
         when(emailComposeManager.isEmailEnabled()).thenReturn(true);
         givenWriteRight("_fax", true);
         givenWriteRight("_email", true);
+        givenEchartDocumentsRight(true);
         givenPatientRight("_edoc", true);
         givenPatientRight("_demographic", true);
         when(securityInfoManager.isAllowedAccessToPatientRecord(loggedInInfo, DEMOGRAPHIC_NO)).thenReturn(true);
@@ -87,6 +89,12 @@ class DocumentSendButtonsUnitTest extends OpenOUnitTestBase {
 
     private void givenWriteRight(String securityObject, boolean granted) {
         when(securityInfoManager.hasPrivilege(eq(loggedInInfo), eq(securityObject), eq(SecurityInfoManager.WRITE),
+                isNull(String.class))).thenReturn(granted);
+    }
+
+    // The right the fax and email windows need to render the document
+    private void givenEchartDocumentsRight(boolean granted) {
+        when(securityInfoManager.hasPrivilege(eq(loggedInInfo), eq("_newCasemgmt.documents"), eq(SecurityInfoManager.READ),
                 isNull(String.class))).thenReturn(granted);
     }
 
@@ -151,6 +159,15 @@ class DocumentSendButtonsUnitTest extends OpenOUnitTestBase {
 
             assertThat(buttonsFor(document('A', "application/pdf")).faxBlockedReason())
                     .isEqualTo(DocumentSendButtons.NO_FAX_RIGHT);
+        }
+
+        @Test
+        @DisplayName("should grey out Fax with a permission tip when the user may not read eChart documents")
+        void shouldGreyOutFaxWithPermissionTip_whenUserCannotReadEchartDocuments() {
+            givenEchartDocumentsRight(false);
+
+            assertThat(buttonsFor(document('A', "application/pdf")).faxBlockedReason())
+                    .isEqualTo(DocumentSendButtons.NO_DOCUMENT_RIGHT);
         }
 
         @Test
@@ -238,6 +255,16 @@ class DocumentSendButtonsUnitTest extends OpenOUnitTestBase {
 
             assertThat(buttonsFor(document('A', "application/pdf")).emailBlockedReason())
                     .isEqualTo(DocumentSendButtons.NO_EMAIL_RIGHT);
+            verifyNoPatientEmailLookup();
+        }
+
+        @Test
+        @DisplayName("should grey out Email with a permission tip, without looking up the patient, when the user may not read eChart documents")
+        void shouldGreyOutEmailWithPermissionTip_whenUserCannotReadEchartDocuments() {
+            givenEchartDocumentsRight(false);
+
+            assertThat(buttonsFor(document('A', "application/pdf")).emailBlockedReason())
+                    .isEqualTo(DocumentSendButtons.NO_DOCUMENT_RIGHT);
             verifyNoPatientEmailLookup();
         }
 
@@ -340,6 +367,31 @@ class DocumentSendButtonsUnitTest extends OpenOUnitTestBase {
 
             assertThat(buttons.faxBlockedReason()).isEqualTo(DocumentSendButtons.NO_FAX_RIGHT);
             assertThat(buttons.emailBlockedReason()).isEqualTo(DocumentSendButtons.NO_EMAIL_RIGHT);
+        }
+
+        @Test
+        @DisplayName("should name the send permission before the documents permission")
+        void shouldNameSendPermission_beforeDocumentsPermission() {
+            givenEchartDocumentsRight(false);
+            givenWriteRight("_fax", false);
+            givenWriteRight("_email", false);
+
+            DocumentSendButtons buttons = buttonsFor(document('A', "application/pdf"));
+
+            assertThat(buttons.faxBlockedReason()).isEqualTo(DocumentSendButtons.NO_FAX_RIGHT);
+            assertThat(buttons.emailBlockedReason()).isEqualTo(DocumentSendButtons.NO_EMAIL_RIGHT);
+        }
+
+        @Test
+        @DisplayName("should name the documents permission before the link, since saving a patient won't fix it")
+        void shouldNameDocumentsPermission_beforeUnlinked() {
+            givenUnlinked();
+            givenEchartDocumentsRight(false);
+
+            DocumentSendButtons buttons = buttonsFor(document('A', "application/pdf"));
+
+            assertThat(buttons.faxBlockedReason()).isEqualTo(DocumentSendButtons.NO_DOCUMENT_RIGHT);
+            assertThat(buttons.emailBlockedReason()).isEqualTo(DocumentSendButtons.NO_DOCUMENT_RIGHT);
         }
     }
 
