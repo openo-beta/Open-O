@@ -9,6 +9,7 @@
 
 --%>
 <%@ page import="java.nio.charset.StandardCharsets" %>
+<%@ page import="ca.openosp.openo.lab.ca.on.CommonLabResultData" %>
 <%@page import="ca.openosp.openo.commn.model.Demographic" %>
 <%@page import="ca.openosp.openo.commn.dao.DemographicDao" %>
 <%@page import="ca.openosp.openo.utility.LoggedInInfo" %>
@@ -110,6 +111,10 @@
         String multiLabId = Hl7textResultsData.getMatchingLabs(segmentID);
         segmentID = multiLabId.split(",")[multiLabId.split(",").length - 1];
     }
+
+    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
+    // The E-Chart button and patient name link send this lab, which can be a newer version than the lab opened, so the window follows the link of this lab, as SearchPatient.do does
+    String eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "HL7")) ? "searchPatientWindow" : "encounter";
 
     String multiLabId = preview ? "" : Hl7textResultsData.getMatchingLabs(segmentID);
 
@@ -639,7 +644,7 @@
                             <% } %>
 
                             <input type="button" value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/> "
-                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= segmentID %>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', 'encounter')">
+                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= segmentID %>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', '<%=eChartWindow%>')">
 
                             <input type="button" value="Req# <%=reqTableID%>" title="Link to Requisition"
                                    onclick="linkreq('<%=segmentID%>','<%=reqID%>');"/>
@@ -779,7 +784,7 @@
                                                                         %>
                                                                             </span>
                                                                     <% } else { // we were called from lab module%>
-                                                                    <a href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= segmentID %>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', 'encounter')">
+                                                                    <a href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= segmentID %>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', '<%=eChartWindow%>')">
 
                                                                         <%=handler.getPatientName()%>
                                                                     </a>
@@ -2139,7 +2144,7 @@
                             <input type="button" value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="global.btnPrint"/> " onClick="printPDF()">
                             <% if (searchProviderNo != null) { // we were called from e-chart %>
                             <input type="button" value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/> "
-                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%=segmentID%>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', 'encounter')">
+                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%=segmentID%>&name=<%=java.net.URLEncoder.encode(handler.getLastName()+", "+handler.getFirstName(), StandardCharsets.UTF_8)%>', '<%=eChartWindow%>')">
                             <% } %>
                         </td>
                         <td width="50%" valign="center" align="left">
