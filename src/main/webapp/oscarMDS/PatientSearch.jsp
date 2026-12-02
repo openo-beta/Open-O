@@ -176,11 +176,62 @@
         <%
             }%>
     }
+
+    // Links the lab, opens the eChart in the shared "encounter" window and closes this window.
+    // A plain submit opened the eChart here, a second eChart when one was already open.
+    // Returns true to use the plain submit instead.
+    function linkAndOpenEChart(event) {
+        const submitter = event.submitter;
+        if (window.name === 'encounter' || submitter == null) {
+            return true;
+        }
+        const eChart = window.open('', 'encounter', 'height=700,width=980,status=yes,location=no,scrollbars=yes,menubars=no,toolbars=no,resizable=yes');
+        if (eChart == null) {
+            return true;
+        }
+        // Focus during the click: browsers only bring a window to the front from a click
+        eChart.focus();
+        const labPage = window.opener;
+        const form = document.addform;
+        const data = new URLSearchParams(new FormData(form));
+        data.append(submitter.name, submitter.value);
+        fetch(form.action, {method: 'POST', body: data})
+            .then(function (response) {
+                const target = new URL(response.url);
+                if (!target.pathname.endsWith('/oscarMDS/OpenEChart.jsp')) {
+                    // Linking failed: show the response here, as a plain submit would
+                    closeIfEmpty(eChart);
+                    window.location.href = response.url;
+                    return;
+                }
+                // The lab was also sent to the MRP: reload the lab page, as OpenEChart.jsp does
+                if (target.searchParams.get('mrpAttached') === 'true' && labPage && !labPage.closed) {
+                    labPage.location.reload();
+                }
+                target.searchParams.delete('mrpAttached');
+                eChart.location.href = target.href;
+                eChart.focus();
+                window.close();
+            })
+            .catch(function () {
+                // Not sent again: the lab may already be linked, and linking twice adds its measurements twice
+                closeIfEmpty(eChart);
+                alert('The lab may not be linked. Check the lab before linking it again.');
+            });
+        return false;
+    }
+
+    // Closes the eChart window only while it is still empty, not when another link has loaded an eChart in it
+    function closeIfEmpty(eChart) {
+        if (!eChart.closed && eChart.location.href === 'about:blank') {
+            eChart.close();
+        }
+    }
 </script>
 <CENTER>
     <table width="100%" border="1" cellpadding="0" cellspacing="1"
            bgcolor="#ffffff">
-        <form method="post" name="addform" action="PatientMatch.do"><input
+        <form method="post" name="addform" action="PatientMatch.do" onsubmit="return linkAndOpenEChart(event)"><input
                 type="hidden" name="labNo" value="<%=Encode.forHtmlAttribute(request.getParameter("labNo"))%>">
             <input type="hidden" name="labType"
                    value="<%=Encode.forHtmlAttribute(request.getParameter("labType"))%>"/>
