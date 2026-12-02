@@ -67,8 +67,9 @@ function setupDemoAutoCompletion(docId, contextPath) {
  * @param {Object} sendButtons the DocumentSendButtons JSON
  */
 function showSendButtons(docId, sendButtons) {
+    // Opened at the size the fax window sets itself on load (CoverPage.jsp), so it doesn't jump
     showSendButton('faxBtn_' + docId, sendButtons.faxBlockedReason, 'Fax this document', () =>
-        popup(900, 1000, contextpath + '/fax/faxAction.do?method=prepareFax&transactionType=DOCUMENT&transactionId='
+        popup(850, 800, contextpath + '/fax/faxAction.do?method=prepareFax&transactionType=DOCUMENT&transactionId='
             + encodeURIComponent(docId) + '&demographicNo=' + encodeURIComponent(sendButtons.demographicNo), 'faxDocument' + docId));
 
     showSendButton('emailBtn_' + docId, sendButtons.emailBlockedReason, 'Email this document to the patient', () => {
