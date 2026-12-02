@@ -136,7 +136,7 @@ public class ConfigureFax2Action extends ActionSupport {
 
                         String faxNumber = faxNumbers[idx];
                         if (faxNumber != null) {
-                            faxNumber = faxNumber.trim().replaceAll("\\D", "");
+                            faxNumber = faxNumber.trim().replaceAll("[^a-zA-Z0-9 ]", "");
 
                         }
                         savedFaxConfig.setFaxNumber(faxNumber);

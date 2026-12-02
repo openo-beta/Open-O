@@ -846,7 +846,7 @@ public class FaxManagerImpl implements FaxManager {
     @Override
     public void validateFaxNumber(String faxNumber, String fieldName) {
         // Regex pattern for fax number validation: allows digits, spaces, hyphens, plus sign, and parentheses
-        final String FAX_NUMBER_PATTERN = "^[0-9\\-\\+\\(\\)\\s]+$";
+        final String FAX_NUMBER_PATTERN = "^[a-zA-Z0-9\\-\\+\\(\\)\\s]+$";
 
         if (faxNumber != null && !faxNumber.trim().isEmpty()) {
             if (!faxNumber.matches(FAX_NUMBER_PATTERN)) {
