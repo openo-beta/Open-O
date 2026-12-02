@@ -232,7 +232,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         ArrayList<String> warnings = new ArrayList<>();
         ArrayList<String[]> logs = new ArrayList<>();
         validXmlFileList = new ArrayList<>();
-        String[] logResult;
 
         /*
          * get filename, filetype, and input stream of the import; then
@@ -334,8 +333,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         // use the completed valid xml list to run through the contact imports.
         for (Path validXmlFile : validXmlFileList) {
-            logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, this.getTimeshiftInDays(), students, courseId);
-            logs.add(logResult);
+            importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, this.getTimeshiftInDays(), students, courseId);
         }
 
         /*
@@ -441,8 +439,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 Path rootDirectory = unzipFile(zipCopy);
                 processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, mockRequest, timeshiftInDays, students, 0);
                 for (Path validXmlFile : validXmlFileList) {
-                    String[] logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
-                    logs.add(logResult);
+                    importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
                 }
                 validXmlFileList = new ArrayList<>();
             } finally {
@@ -456,8 +453,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         for (Path validXmlFile : validXmlFileList) {
-            String[] logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
-            logs.add(logResult);
+            importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
         }
 
         /*
@@ -755,8 +751,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         request.getSession().setAttribute("providerBean", providerBean);
     }
 
-    private String[] importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId) throws SQLException, Exception {
-        return importContacts(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, null, null, 0);
+    private void importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId) throws SQLException, Exception {
+        importContacts(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, null, null, 0);
     }
 
     private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId, boolean cleanFile) throws SQLException, Exception {
@@ -788,7 +784,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return tmp;
     }
 
-    private String[] importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId) throws SQLException, Exception {
+    private void importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId) throws SQLException, Exception {
         DemographicData dd = new DemographicData();
 
         String docDir = oscarProperties.getDocumentDirectory();
@@ -810,6 +806,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         } catch (IOException | XmlException ex) {
             logger.error("Error", ex);
+            warnings.add("Error parsing XML file: " + xmlFile);
         }
         PatientRecord patientRec = omdCds.getPatientRecord();
 
@@ -844,15 +841,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         //Check duplicate
         ArrayList<Demographic> demodup = null;
-        if (StringUtils.filled(hin)) demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
-        else demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
-        if (demodup.size() == 0) {
+        if (StringUtils.filled(hin)) {
+            demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
+        } else {
+            demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
+        }
+        if (demodup.isEmpty()) {
             logger.info("patient to add contact to not found");
-            return null;
+            warnings.add("Patient contact not found: " + lastName + ", " + firstName + " (" + birthDate + ")");
+            return;
         }
         if (demodup.size() > 1) {
             logger.info("found multiple patients to add contact to");
-            return null;
+            warnings.add("Multiple patients found for contact: " + lastName + ", " + firstName + " (" + birthDate + ")");
+            return;
         }
 
         Demographic patient = demodup.get(0);
@@ -904,6 +906,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             // If contact not found, create as "Contact-only" demographic
             if (StringUtils.empty(cDemoNo)) {
+                warnings.add("External contact not found. Creating new contact information " + cLastName + ", " + cFirstName);
                 String psDate = UtilDateUtilities.DateToString(new Date(), "yyyy-MM-dd");
                 DemographicAddResult demoRes = dd.addDemographic(loggedInInfo,
                         "", cLastName, cFirstName, "", // title, last, first, middleNames
@@ -980,8 +983,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
             }
         }
-
-        return null;
     }
 
 
