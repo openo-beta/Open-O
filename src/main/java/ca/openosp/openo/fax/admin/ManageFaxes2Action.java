@@ -45,6 +45,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.http.HttpStatus;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.time.DateUtils;
 import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
@@ -211,9 +212,47 @@ public class ManageFaxes2Action extends Fax2Action {
         getPreview();
     }
 
+    /**
+     * Finds the faxes for the Manage Faxes results table. A Fax ID finds that one fax and ignores the dates and the
+     * other filters; without one, the faxes are found by date, patient, provider, team and status.
+     *
+     * @return String "faxstatus" for the results table, with the faxes and their fax logs as the "faxes" and
+     *         "faxClientLogs" request attributes
+     * @since 2014-08-29
+     */
     @SuppressWarnings("unused")
     public String fetchFaxStatus() {
+        FaxJobDao faxJobDao = SpringUtils.getBean(FaxJobDao.class);
+        FaxClientLogDao faxClientLogDao = SpringUtils.getBean(FaxClientLogDao.class);
 
+        String faxId = request.getParameter("faxId");
+        List<FaxJob> faxJobList = StringUtils.isBlank(faxId) ? findFaxesByFilters(faxJobDao) : findFaxById(faxJobDao, faxId.trim());
+
+        List<Integer> faxIds = new ArrayList<>();
+        for (FaxJob faxJob : faxJobList) {
+            faxIds.add(faxJob.getId());
+        }
+        List<FaxClientLog> faxClientLogs = faxClientLogDao.findClientLogbyFaxIds(faxIds);
+
+        request.setAttribute("faxes", faxJobList);
+        request.setAttribute("faxClientLogs", faxClientLogs);
+
+        return "faxstatus";
+    }
+
+    // The Fax ID is the faxes table's id, shown in the results table and on a Fax Note; one that isn't a number finds none
+    private List<FaxJob> findFaxById(FaxJobDao faxJobDao, String faxId) {
+        List<FaxJob> faxJobs = new ArrayList<>();
+        if (faxId.matches("\\d{1,9}")) {
+            FaxJob faxJob = faxJobDao.find(Integer.parseInt(faxId));
+            if (faxJob != null) {
+                faxJobs.add(faxJob);
+            }
+        }
+        return faxJobs;
+    }
+
+    private List<FaxJob> findFaxesByFilters(FaxJobDao faxJobDao) {
         String statusStr = request.getParameter("status");
         String teamStr = request.getParameter("team");
         String dateBeginStr = request.getParameter("dateBegin");
@@ -269,21 +308,7 @@ public class ManageFaxes2Action extends Fax2Action {
             }
         }
 
-        FaxJobDao faxJobDao = SpringUtils.getBean(FaxJobDao.class);
-        FaxClientLogDao faxClientLogDao = SpringUtils.getBean(FaxClientLogDao.class);
-
-        List<FaxJob> faxJobList = faxJobDao.getFaxStatusByDateDemographicProviderStatusTeam(demographic_no, provider_no, statusStr, teamStr, dateBegin, dateEnd);
-
-        List<Integer> faxIds = new ArrayList<>();
-        for (FaxJob faxJob : faxJobList) {
-            faxIds.add(faxJob.getId());
-        }
-        List<FaxClientLog> faxClientLogs = faxClientLogDao.findClientLogbyFaxIds(faxIds);
-
-        request.setAttribute("faxes", faxJobList);
-        request.setAttribute("faxClientLogs", faxClientLogs);
-
-        return "faxstatus";
+        return faxJobDao.getFaxStatusByDateDemographicProviderStatusTeam(demographic_no, provider_no, statusStr, teamStr, dateBegin, dateEnd);
     }
 
     @SuppressWarnings("unused")
