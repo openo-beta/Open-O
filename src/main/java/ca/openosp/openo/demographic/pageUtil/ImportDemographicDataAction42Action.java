@@ -229,9 +229,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         admProviderNo = (String) request.getSession().getAttribute("user");
         programId = new EctProgram(request.getSession()).getProgram(admProviderNo);
         matchProviderNames = this.isMatchProviderNames();
-        ArrayList<String> warnings = new ArrayList<>();
-        ArrayList<String[]> logs = new ArrayList<>();
-        validXmlFileList = new ArrayList<>();
 
         /*
          * get filename, filetype, and input stream of the import; then
@@ -257,8 +254,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             throw new IllegalArgumentException("Invalid file path: Access outside the allowed directory is not permitted.");
         }
 
-        int dotIndex = filename.lastIndexOf('.');
-        String filetype = (dotIndex == -1) ? "" : filename.substring(dotIndex + 1).toLowerCase();
         Path directory;
         try (InputStream inputStream = Files.newInputStream(filePath);
              ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream()) {
@@ -295,67 +290,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
         logger.debug("apply this patient to " + students.size() + " students");
 
-        /*
-         * Determine what kind of file was uploaded and process accordingly
-         * Single XML File: process accordingly.
-         * ZIP File: unzip into temp directory and delete source
-         * Link to Directory: recurse tree and process XML
-         *
-         * TODO: At the moment it is expected that an XML file is an import of a single patient file.
-         *  Whereas a ZIP file will contain a directory of several directories each representing
-         *  a patient file and each containing a single XML File and additional PDF's
-         *  Expectations of how uploaded export files are batched and formatted should be studied and standardized.
-         *
-         */
-
-        // if the saved temporary file is an XML import of a single patient file, then go straight to processing
-        if (filetype.contains("xml") && Files.exists(directory) && Files.isRegularFile(directory)) {
-            processXmlFile(loggedInInfo, directory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        //TODO if the saved temporary file is a zip file then go on to unzip and process the directory tree.
-        // more checks and standards needed.
-        else if (filetype.contains("zip") && Files.exists(directory)) {
-            // unzip into parent directory
-            Path rootDirectory = unzipFile(directory);
-            // process starting at parent directory.
-            processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        // if the saved temporary file is a directory tree; then search for and process the xml file in each directory
-        else if (Files.exists(directory)) {
-            processXmlFilesInDirectory(loggedInInfo, directory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        //TODO is it possible that the uploaded file is an batch file of XML files? If so, then a process is needed to
-        // parse the xml batch file into individual XML patient files.
-
-
-        // use the completed valid xml list to run through the contact imports.
-        for (Path validXmlFile : validXmlFileList) {
-            importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        /*
-         * a new import log gets generated into the root of the temporary directory.
-         * It gets offered as a download to the end user.
-         * TODO this log should be stored so that it can be retrieved later by the end user.
-         */
-        // Check if any files were processed before creating import log
-        if (logs.isEmpty()) {
-            warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
-            // Create empty log entry so makeImportLog doesn't crash
-            logs.add(new String[]{"No files processed"});
-        }
-
-        // Save import log to servlet context temp directory (safeDir) so ImportLogDownload2Action can find it
-        File importLog = makeImportLog(logs, safeDir.getCanonicalPath());
+        // the web upload runs through the same import as the command line; the import log is saved to the
+        // servlet context temp directory (safeDir) so ImportLogDownload2Action can find it
+        ImportResult importResult = importFromPath(loggedInInfo, directory, admProviderNo, programId, matchProviderNames,
+                this.getTimeshiftInDays(), request, students, courseId, safeDir.getCanonicalPath());
+        ArrayList<String> warnings = new ArrayList<>(importResult.getWarnings());
 
         //channel warnings and importlog to browser
         request.setAttribute("warnings", warnings);
-        request.setAttribute("importlog", importLog.getPath());
+        request.setAttribute("importlog", importResult.getImportLogPath());
         resetProviderBean(request);
-        generateResponse(response, warnings, importLog.getPath());
+        generateResponse(response, warnings, importResult.getImportLogPath());
         return SUCCESS;
     }
 
@@ -412,24 +357,60 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
             String providerNo, String programId, boolean matchProviderNames,
             int timeshiftInDays) throws Exception {
+        // the command line has no web request and no course; its import log goes to BASE_DOCUMENT_DIR
+        return importFromPath(loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays,
+                null, new ArrayList<>(), 0,
+                Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString());
+    }
+
+    /**
+     * Imports an XML file, ZIP file or directory of patient files. Both the web upload and the
+     * command line run through this method.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param inputPath Path an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo String the provider number performing the import
+     * @param programId String the program ID to associate
+     * @param matchProviderNames boolean whether to match providers by name during import
+     * @param timeshiftInDays int shift appointment and note dates by this many days (0 = no shift)
+     * @param request HttpServletRequest the web request, or null from the command line
+     * @param students List<Provider> the course students each patient is also imported for; empty for none
+     * @param courseId int the course the students belong to; 0 for none
+     * @param logDirectory String the directory the import log is written to
+     * @return ImportResult the warnings, per-patient results and import log path
+     * @throws Exception when a file cannot be read or imported
+     */
+    ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays, HttpServletRequest request, List<Provider> students, int courseId,
+            String logDirectory) throws Exception {
 
         this.admProviderNo = providerNo;
         this.matchProviderNames = matchProviderNames;
         this.programId = programId;
         validXmlFileList = new ArrayList<>();
 
-        // null is safe: CLI callers have no servlet context; usages of request in
-        // the CLI code path are guarded by null checks or in session-only branches.
-        HttpServletRequest mockRequest = null;
-
-        List<Provider> students = new ArrayList<>();
         ArrayList<String> warnings = new ArrayList<>();
         ArrayList<String[]> logs = new ArrayList<>();
 
         String fileName = inputPath.getFileName().toString().toLowerCase();
 
+        /*
+         * Determine what kind of file was uploaded and process accordingly
+         * Single XML File: process accordingly.
+         * ZIP File: unzip into temp directory and delete source
+         * Link to Directory: recurse tree and process XML
+         *
+         * TODO: At the moment it is expected that an XML file is an import of a single patient file.
+         *  Whereas a ZIP file will contain a directory of several directories each representing
+         *  a patient file and each containing a single XML File and additional PDF's
+         *  Expectations of how uploaded export files are batched and formatted should be studied and standardized.
+         *
+         * TODO is it possible that the uploaded file is an batch file of XML files? If so, then a process is needed to
+         *  parse the xml batch file into individual XML patient files.
+         */
         if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
-            processXmlFile(loggedInInfo, inputPath, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+            processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
         } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
             // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
             // the user's zip and the other files in its folder are left alone
@@ -437,9 +418,9 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             try {
                 Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
                 Path rootDirectory = unzipFile(zipCopy);
-                processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+                processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId);
                 for (Path validXmlFile : validXmlFileList) {
-                    importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
+                    importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
                 }
                 validXmlFileList = new ArrayList<>();
             } finally {
@@ -447,20 +428,31 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 deleteDirectory(workDirectory);
             }
         } else if (Files.isDirectory(inputPath)) {
-            processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, mockRequest, timeshiftInDays, students, 0);
+            processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+        } else if (request != null) {
+            // a web upload that is neither XML nor ZIP has nothing to import; it is reported below
+            logger.warn("Import upload is not an .xml or .zip file");
         } else {
             throw new IllegalArgumentException("Input must be an .xml file, .zip file, or directory: " + inputPath);
         }
 
+        // use the completed valid xml list to run through the contact imports.
         for (Path validXmlFile : validXmlFileList) {
-            importContacts(loggedInInfo, validXmlFile.toString(), warnings, mockRequest, timeshiftInDays, students, 0);
+            importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
+        }
+
+        // Check if any files were processed before creating import log
+        if (logs.isEmpty()) {
+            warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
+            // Create empty log entry so makeImportLog doesn't crash
+            logs.add(new String[]{"No files processed"});
         }
 
         /*
-         * a new import log gets generated into the root of the temporary directory.
+         * a new import log gets generated into the log directory.
          * It gets offered as a download to the end user.
          */
-        File importLog = makeImportLog(logs, Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString());
+        File importLog = makeImportLog(logs, logDirectory);
         return new ImportResult(warnings, logs, importLog.getPath());
     }
 
