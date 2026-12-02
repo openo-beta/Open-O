@@ -251,13 +251,14 @@ public class Fax2Action extends ActionSupport {
         return "preview";
     }
 
-    // The fax is already queued, so a failed chart note must not look like a failed fax
+    // The fax is already queued, so a failed chart note must not look like a failed fax; the result page warns of it
     private void addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, List<FaxJob> faxJobList) {
         try {
             faxNoteManager.addFaxNote(loggedInInfo, transactionType, transactionId, demographicNo, faxJobList,
                     Boolean.parseBoolean(coverpage), comments, internalComment);
         } catch (RuntimeException e) {
             logger.error(transactionType + " " + transactionId + " was queued for faxing, but adding its chart note failed", e);
+            request.setAttribute("faxNoteFailed", true);
         }
     }
 
@@ -419,7 +420,9 @@ public class Fax2Action extends ActionSupport {
      * Reopens the OSCAR Fax window from a Fax Note's View in the chart, as the Email Note's View reopens the email:
      * the same consultation request, eForm or document, fax account, recipient and copies, ready to send again. The
      * pages are built from the item as it is now, with its saved attachments, as when it was first faxed. The cover
-     * page and comments start empty, since only the note's text keeps them. Sending charts a new Fax Note.
+     * page, its comments and the chart options start as on a new fax (the comments with the clinic's
+     * DEFAULT_FAX_COVERPAGE_COMMENT, if set), since only the note's text keeps what was sent. Sending charts a new
+     * Fax Note.
      *
      * @return String "preview" for the fax window; "popupError" when the fax can no longer be reopened or a document's
      *         pages can't be built; "eFormError" when an eForm's can't; "error" when no fax account is active

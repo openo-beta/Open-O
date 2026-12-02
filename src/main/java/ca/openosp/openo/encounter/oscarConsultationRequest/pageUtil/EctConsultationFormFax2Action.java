@@ -239,7 +239,7 @@ public class EctConsultationFormFax2Action extends ActionSupport {
         return null;
     }
 
-    // The fax is already queued, so a failed chart note must not look like a failed fax
+    // The fax is already queued, so a failed chart note must not look like a failed fax; the result page warns of it
     private void addFaxNote(LoggedInInfo loggedInInfo, String reqId, String demoNo, List<FaxJob> faxJobs,
                             boolean coverPage, String coverPageComments) {
         try {
@@ -247,6 +247,7 @@ public class EctConsultationFormFax2Action extends ActionSupport {
                     Integer.parseInt(demoNo), faxJobs, coverPage, coverPageComments, internalComment);
         } catch (RuntimeException e) {
             logger.error("Consultation request " + reqId + " was queued for faxing, but adding its chart note failed", e);
+            request.setAttribute("faxNoteFailed", true);
         }
     }
 

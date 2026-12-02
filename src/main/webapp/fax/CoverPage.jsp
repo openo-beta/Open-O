@@ -482,6 +482,12 @@
                     </c:otherwise>
                 </c:choose>
             </c:forEach>
+            <%-- The fax is queued either way; only its chart note failed --%>
+            <c:if test="${ faxNoteFailed }">
+                <div class="alert alert-warning" role="alert">
+                    The fax was added to the outgoing queue, but its Fax Note couldn't be added to the patient's chart.
+                </div>
+            </c:if>
             <input type="button" class="btn btn-danger btn-md pull-right" value="Close" onclick="window.close();"/>
         </c:if>
     </div>
