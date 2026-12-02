@@ -101,6 +101,11 @@
 
                 return false;
             });
+
+            // A Fax ID search ignores the dates, so they're only required without one
+            $("#faxId").on("input", function () {
+                $("#dateBegin, #dateEnd").prop("required", $.trim($(this).val()) === "");
+            });
         });
 
         function getPageCount(id, callback) {
@@ -261,6 +266,7 @@
         function resetForm() {
             $("#demographic_no").val("");
             $("#reportForm").trigger("reset");
+            $("#dateBegin, #dateEnd").prop("required", true);
             $("#results").empty();
             return false;
         }
@@ -361,6 +367,13 @@
                             }
                         %>
                     </select>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="span3">
+                    <input class="span2" type="text" inputmode="numeric" pattern="^\d{1,9}$" placeholder="Fax ID"
+                           id="faxId" name="faxId"/>
                 </div>
             </div>
 
