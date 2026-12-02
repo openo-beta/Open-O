@@ -176,9 +176,9 @@
             }%>
     }
 
-    // Links the lab, then opens the patient's eChart in the shared "encounter" window that the patient search and
-    // schedule use, so linking a lab does not open a second eChart of a patient whose eChart is already open.
-    // Returns true to fall back to the plain form submit, which opens the eChart in this window.
+    // Links the lab, opens the eChart in the shared "encounter" window and closes this window.
+    // A plain submit opened the eChart here, a second eChart when one was already open.
+    // Returns true to use the plain submit instead.
     function linkAndOpenEChart(event) {
         const submitter = event.submitter;
         if (window.name === 'encounter' || submitter == null) {
@@ -188,8 +188,9 @@
         if (eChart == null) {
             return true;
         }
-        // Brought to the front here, during the click, because the browser only raises a window from a click
+        // Focus during the click: browsers only bring a window to the front from a click
         eChart.focus();
+        // A new empty window, closed again if linking fails
         const newWindow = eChart.location.href === 'about:blank';
         const labPage = window.opener;
         const form = document.addform;
@@ -199,14 +200,14 @@
             .then(function (response) {
                 const target = new URL(response.url);
                 if (!target.pathname.endsWith('/oscarMDS/OpenEChart.jsp')) {
-                    // Linking did not reach the eChart: show the response here, as the plain submit would
+                    // Linking failed: show the response here, as a plain submit would
                     if (newWindow) {
                         eChart.close();
                     }
                     window.location.href = response.url;
                     return;
                 }
-                // The lab page is reloaded when the lab was also routed to the patient's MRP, as OpenEChart.jsp does for its opener
+                // The lab was also sent to the MRP: reload the lab page, as OpenEChart.jsp does
                 if (target.searchParams.get('mrpAttached') === 'true' && labPage && !labPage.closed) {
                     labPage.location.reload();
                 }
@@ -219,7 +220,7 @@
                 if (newWindow) {
                     eChart.close();
                 }
-                // A plain submit does not send the clicked button, so its patient number goes in a hidden field
+                // fetch failed: plain submit, with the clicked patient number in a hidden field
                 const patient = document.createElement('input');
                 patient.type = 'hidden';
                 patient.name = submitter.name;

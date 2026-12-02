@@ -323,8 +323,8 @@
                 return dat;
             }
 
-            // Opens the eChart in the shared "encounter" window, the same way the patient search
-            // does, so a second click reuses that window instead of opening a second eChart.
+            // Opens the eChart in the shared "encounter" window, so an open eChart is reused.
+            // Same code as the eChart link on the master record.
             function openEChart() {
                 const popup = window.open('<%=request.getContextPath()%>/oscarEncounter/IncomingEncounter.do?demographicNo=<%=Encode.forUriComponent(String.valueOf(d.getDemographicNo()))%>&providerNo=<%=Encode.forUriComponent(String.valueOf(loggedInInfo.getLoggedInProviderNo()))%>&curDate=<%=Encode.forUriComponent(String.valueOf(curYear))%>-<%=Encode.forUriComponent(String.valueOf(curMonth))%>-<%=Encode.forUriComponent(String.valueOf(curDay))%>&encType=&status=', 'encounter', 'height=700,width=960');
                 if (popup != null) {
