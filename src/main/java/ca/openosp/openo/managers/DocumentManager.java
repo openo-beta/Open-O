@@ -45,12 +45,12 @@ public interface DocumentManager {
     /**
      * Checks that a document can be faxed or emailed for a patient: the patient the document view showed.
      *
-     * <p>This is the one rule for sending a document from the document view. The user must have the eChart
-     * documents right ({@code _newCasemgmt.documents} read) that rendering the document needs. The document must
-     * exist, be filed to a patient whose record the user may open, not be deleted, and still be filed to the given
-     * patient, whose details the view showed (it may have been moved to another chart from another window since).
-     * The deleted and other-patient checks come after the access checks, so a user who can't open the patient
-     * learns nothing about the document.</p>
+     * <p>This is the one rule for sending a document from the document view; the fax and email windows apply it when
+     * they open and again at Send. The user must have the eChart documents right ({@code _newCasemgmt.documents}
+     * read) that rendering the document needs. The document must exist, be filed to a patient whose record the user
+     * may open, not be deleted, and still be filed to the given patient, whose details the view showed (it may have
+     * been moved to another chart from another window since). The deleted and other-patient checks come after the
+     * access checks, so a user who can't open the patient learns nothing about the document.</p>
      *
      * @param loggedInInfo LoggedInInfo the current user's session information
      * @param document Document the document the caller loaded, or null when it wasn't found

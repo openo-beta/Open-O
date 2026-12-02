@@ -5,6 +5,7 @@ import ca.openosp.openo.commn.dao.FaxJobDao;
 import ca.openosp.openo.commn.model.FaxClientLog;
 import ca.openosp.openo.commn.model.FaxJob;
 import ca.openosp.openo.documentManager.DocumentAttachmentManager;
+import ca.openosp.openo.managers.DocumentManager;
 import ca.openosp.openo.managers.FaxManager;
 import ca.openosp.openo.managers.FaxNoteManager;
 import ca.openosp.openo.managers.SecurityInfoManager;
@@ -64,6 +65,7 @@ class ManageFaxes2ActionFetchFaxStatusUnitTest extends OpenOUnitTestBase {
         // The beans ManageFaxes2Action and Fax2Action fetch when they are created
         createAndRegisterMock(SecurityInfoManager.class);
         createAndRegisterMock(FaxManager.class);
+        createAndRegisterMock(DocumentManager.class);
         createAndRegisterMock(DocumentAttachmentManager.class);
         createAndRegisterMock(FaxNoteManager.class);
         faxJobDao = createAndRegisterMock(FaxJobDao.class);

@@ -30,12 +30,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.logging.log4j.Logger;
 import org.apache.struts2.ServletActionContext;
+import ca.openosp.openo.commn.exception.DocumentNotSendableException;
 import ca.openosp.openo.commn.model.FaxConfig;
 import ca.openosp.openo.commn.model.FaxJob;
 import ca.openosp.openo.commn.model.FaxJob.STATUS;
 import ca.openosp.openo.documentManager.DocumentAttachmentManager;
 import ca.openosp.openo.fax.dto.FaxJobParams;
 import ca.openosp.openo.fax.core.FaxRecipient;
+import ca.openosp.openo.managers.DocumentManager;
 import ca.openosp.openo.managers.FaxManager;
 import ca.openosp.openo.managers.FaxManager.TransactionType;
 import ca.openosp.openo.managers.FaxNoteManager;
@@ -67,7 +69,10 @@ public class Fax2Action extends ActionSupport {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private static final Logger logger = MiscUtils.getLogger();
+    // Start of every reason a document can't be faxed
+    private static final String DOCUMENT_NOT_FAXED = "This document cannot be faxed.\n\n";
     private final FaxManager faxManager = SpringUtils.getBean(FaxManager.class);
+    private final DocumentManager documentManager = SpringUtils.getBean(DocumentManager.class);
     private final DocumentAttachmentManager documentAttachmentManager = SpringUtils.getBean(DocumentAttachmentManager.class);
     private final FaxNoteManager faxNoteManager = SpringUtils.getBean(FaxNoteManager.class);
     private final SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
@@ -199,7 +204,12 @@ public class Fax2Action extends ActionSupport {
      * Set up fax parameters for this fax to be sent with the next timed
      * batch process.
      * This action assumes that the fax has already been produced and reviewed
-     * by the user.
+     * by the user. A document is checked again with the rule the window was
+     * opened with, since it may have been deleted or moved to another
+     * patient's chart since.
+     *
+     * @return String "preview" for the fax result page; "popupError" when the document can no longer be sent
+     * @throws SecurityException if the user may not fax, open the patient's record or read the document
      */
     @SuppressWarnings("unused")
     public String queue() {
@@ -210,6 +220,17 @@ public class Fax2Action extends ActionSupport {
         validateFaxInputs(loggedInInfo);
 
         TransactionType transactionType = TransactionType.valueOf(getTransactionType().toUpperCase());
+
+        if (transactionType == TransactionType.DOCUMENT) {
+            try {
+                documentManager.checkSendable(loggedInInfo, documentManager.getDocument(loggedInInfo, transactionId), demographicNo);
+            } catch (DocumentNotSendableException e) {
+                // The window closes, so its pages go as on Cancel
+                faxManager.flush(loggedInInfo, faxFilePath);
+                request.setAttribute("errorMessage", DOCUMENT_NOT_FAXED + e.getMessage());
+                return "popupError";
+            }
+        }
 
         // Sanitize text inputs to prevent injection attacks
         String sanitizedRecipient = recipient != null ? Encode.forHtml(recipient) : null;
@@ -398,7 +419,7 @@ public class Fax2Action extends ActionSupport {
                 } catch (PDFGenerationException e) {
                     // The message can hold the document description, so log only the cause
                     logger.warn("Document " + transactionId + " could not be faxed", e.getCause());
-                    request.setAttribute("errorMessage", "This document cannot be faxed.\n\n" + e.getMessage());
+                    request.setAttribute("errorMessage", DOCUMENT_NOT_FAXED + e.getMessage());
                     return "popupError";
                 }
             }
