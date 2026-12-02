@@ -103,9 +103,17 @@
                 return false;
             });
 
-            // A Fax ID search ignores the dates, so they're only required without one
+            // A Fax ID search ignores the dates, so they're turned off while one is typed: a disabled box isn't
+            // checked against its required and date-format rules, or sent. The hover tip says why; it's removed,
+            // not blanked, afterwards, since an empty title hides the browser's "Please fill out this field" tip.
             $("#faxId").on("input", function () {
-                $("#dateBegin, #dateEnd").prop("required", $.trim($(this).val()) === "");
+                var byFaxId = $.trim($(this).val()) !== "";
+                var dates = $("#dateBegin, #dateEnd").prop("disabled", byFaxId);
+                if (byFaxId) {
+                    dates.attr("title", "Date filtering disabled when searching by Fax ID");
+                } else {
+                    dates.removeAttr("title");
+                }
             });
         });
 
@@ -267,7 +275,7 @@
         function resetForm() {
             $("#demographic_no").val("");
             $("#reportForm").trigger("reset");
-            $("#dateBegin, #dateEnd").prop("required", true);
+            $("#dateBegin, #dateEnd").prop("disabled", false).removeAttr("title");
             $("#results").empty();
             return false;
         }
@@ -373,7 +381,7 @@
 
             <div class="row">
                 <div class="span3">
-                    <input class="span2" type="text" inputmode="numeric" pattern="^\d{1,9}$" placeholder="Fax ID"
+                    <input class="span2" type="text" inputmode="numeric" pattern="^\s*\d{1,9}\s*$" placeholder="Fax ID"
                            id="faxId" name="faxId"/>
                 </div>
             </div>
