@@ -90,6 +90,9 @@
             $("#reportForm").submit(function (event) {
                 // Stop form from submitting normally
                 event.preventDefault();
+                // The Fax ID box accepts any spaces around the number, but the server trims only ordinary ones
+                var faxId = $("#faxId");
+                faxId.val($.trim(faxId.val()));
                 // Get some values from elements on the page:
                 var data = $(this).serialize();
                 var url = $(this).attr("action");
