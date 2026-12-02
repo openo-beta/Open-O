@@ -49,6 +49,9 @@
     PathnetLabTest lab = new PathnetLabTest();
     lab.populateLab(request.getParameter("segmentID"));
 
+    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
+    String eChartWindow = lab.getDemographicNo() != null && !lab.getDemographicNo().equals("") && !lab.getDemographicNo().equals("null") && !lab.getDemographicNo().equals("0") ? "encounter" : "searchPatientWindow";
+
     String AbnFlag = "";
 %>
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
@@ -137,7 +140,7 @@
                             <% } %> <% if (request.getParameter("searchProviderNo") != null) { // we were called from e-chart %>
                             <input type="button"
                                    value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/> "
-                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', 'encounter')">
+                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', '<%=eChartWindow%>')">
                             <% } %>
                             <!--input type="button" value="Link To Lab Req" onClick="popupStart(360, 680, 'linkToLabReq.jsp?demo=<%=Encode.forUriComponent(String.valueOf(lab.getDemographicNo()))%>&type=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>', 'searchPatientWindow')"-->
                             <!--a href="linkToLabReq.jsp?demo=<%=Encode.forUriComponent(String.valueOf(lab.getDemographicNo()))%>&type=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>"></a-->
@@ -208,7 +211,7 @@
                                                                     <% if (request.getParameter("searchProviderNo") == null) { // we were called from e-chart %>
                                                                     <a href="javascript:window.close()"> <% } else { // we were called from lab module %>
                                                                         <a
-                                                                                href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', 'encounter')">
+                                                                                href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', '<%=eChartWindow%>')">
                                                                             <% } %> <%=Encode.forHtml(String.valueOf(lab.pName))%>
                                                                         </a></div>
                                                             </td>
@@ -586,7 +589,7 @@
                             <% } %> <% if (request.getParameter("searchProviderNo") != null) { // we were called from e-chart %>
                             <input type="button"
                                    value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/> "
-                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', 'encounter')">
+                                   onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=BCP&segmentID=<%=Encode.forUriComponent(request.getParameter("segmentID"))%>&name=<%=Encode.forUriComponent(String.valueOf(lab.pName))%>', '<%=eChartWindow%>')">
                             <% } %>
                         </td>
                         <td width="50%" valign="center" align="left"><span
