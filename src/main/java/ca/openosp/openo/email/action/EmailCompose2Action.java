@@ -82,7 +82,7 @@ public class EmailCompose2Action extends ActionSupport {
 
     private static final Logger logger = MiscUtils.getLogger();
     // Start of every reason a document can't be emailed; the compose page turns each literal \n into a line break
-    private static final String DOCUMENT_NOT_EMAILED = "This document cannot be emailed.\\n\\n";
+    static final String DOCUMENT_NOT_EMAILED = "This document cannot be emailed.\\n\\n";
     private DemographicManager demographicManager = SpringUtils.getBean(DemographicManager.class);
     private EmailComposeManager emailComposeManager = SpringUtils.getBean(EmailComposeManager.class);
     private DocumentManager documentManager = SpringUtils.getBean(DocumentManager.class);
