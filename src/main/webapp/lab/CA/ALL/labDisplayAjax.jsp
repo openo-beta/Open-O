@@ -136,7 +136,8 @@
         LogAction.addLog((String) session.getAttribute("user"), LogConst.READ, LogConst.CON_HL7_LAB, segmentID, request.getRemoteAddr());
     }
 
-    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
+    // Matched lab: open the eChart in the shared "encounter" window, so an open eChart is reused.
+    // Unmatched lab: open the patient search in its own window, so it does not replace an open eChart.
     String eChartWindow = isLinkedToDemographic ? "encounter" : "searchPatientWindow";
 
     boolean ackFlag = false;

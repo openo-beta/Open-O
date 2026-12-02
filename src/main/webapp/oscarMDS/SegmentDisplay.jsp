@@ -64,7 +64,8 @@ if ( request.getParameter("searchProviderNo") == null || request.getParameter("s
     String multiLabId = clrd.getMatchingLabs(request.getParameter("segmentID"), "MDS");
     String demoNo = clrd.getDemographicNo(request.getParameter("segmentID"), "MDS");
 
-    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
+    // Matched lab: open the eChart in the shared "encounter" window, so an open eChart is reused.
+    // Unmatched lab: open the patient search in its own window, so it does not replace an open eChart.
     String eChartWindow = demoNo != null && !demoNo.equals("") && !demoNo.equals("null") && !demoNo.equals("0") ? "encounter" : "searchPatientWindow";
 
     PatientData.Patient pd = new PatientData().getPatient(request.getParameter("segmentID"));

@@ -55,7 +55,8 @@
     CMLLabTest lab = new CMLLabTest();
     lab.populateLab(segmentID);
 
-    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
+    // Matched lab: open the eChart in the shared "encounter" window, so an open eChart is reused.
+    // Unmatched lab: open the patient search in its own window, so it does not replace an open eChart.
     String eChartWindow = lab.getDemographicNo() != null && !lab.getDemographicNo().equals("") && !lab.getDemographicNo().equals("null") && !lab.getDemographicNo().equals("0") ? "encounter" : "searchPatientWindow";
 
     Long reqIDL = LabRequestReportLink.getIdByReport("labPatientPhysicianInfo", Long.valueOf(segmentID));

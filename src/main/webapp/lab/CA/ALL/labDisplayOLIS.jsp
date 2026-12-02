@@ -114,8 +114,9 @@
         segmentID = multiLabId.split(",")[multiLabId.split(",").length - 1];
     }
 
-    // A matched lab opens the eChart in the shared eChart window. An unmatched lab opens the patient search in its own window to link the lab.
-    // The E-Chart button and patient name link send this lab, which can be a newer version than the lab opened, so the window follows the link of this lab, as SearchPatient.do does
+    // Matched lab: open the eChart in the shared "encounter" window, so an open eChart is reused.
+    // Unmatched lab: open the patient search in its own window, so it does not replace an open eChart.
+    // Checked on the newest version, which the links send, as SearchPatient.do does. Unlink unlinks one version only.
     String eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "HL7")) ? "searchPatientWindow" : "encounter";
 
     String multiLabId = preview ? "" : Hl7textResultsData.getMatchingLabs(segmentID);
