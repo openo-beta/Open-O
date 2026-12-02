@@ -190,8 +190,6 @@
         }
         // Focus during the click: browsers only bring a window to the front from a click
         eChart.focus();
-        // A new empty window, closed again if linking fails
-        const newWindow = eChart.location.href === 'about:blank';
         const labPage = window.opener;
         const form = document.addform;
         const data = new URLSearchParams(new FormData(form));
@@ -201,9 +199,7 @@
                 const target = new URL(response.url);
                 if (!target.pathname.endsWith('/oscarMDS/OpenEChart.jsp')) {
                     // Linking failed: show the response here, as a plain submit would
-                    if (newWindow) {
-                        eChart.close();
-                    }
+                    closeIfEmpty(eChart);
                     window.location.href = response.url;
                     return;
                 }
@@ -217,18 +213,18 @@
                 window.close();
             })
             .catch(function () {
-                if (newWindow) {
-                    eChart.close();
-                }
-                // fetch failed: plain submit, with the clicked patient number in a hidden field
-                const patient = document.createElement('input');
-                patient.type = 'hidden';
-                patient.name = submitter.name;
-                patient.value = submitter.value;
-                form.appendChild(patient);
-                form.submit();
+                // Not sent again: the lab may already be linked, and linking twice adds its measurements twice
+                closeIfEmpty(eChart);
+                alert('The lab may not be linked. Check the lab before linking it again.');
             });
         return false;
+    }
+
+    // Closes the eChart window only while it is still empty, not when another link has loaded an eChart in it
+    function closeIfEmpty(eChart) {
+        if (!eChart.closed && eChart.location.href === 'about:blank') {
+            eChart.close();
+        }
     }
 </script>
 <CENTER>

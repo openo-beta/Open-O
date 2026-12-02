@@ -1371,6 +1371,8 @@ String eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "H
             ackList = AcknowledgementData.getAcknowledgements(segmentID);
             segmentID = segmentIDs[idx];
             handler = handlers.get(idx);
+            // Each version can be linked differently, so the window is checked again for this version
+            eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "HL7")) ? "searchPatientWindow" : "encounter";
         }
 
         boolean notBeenAcked = ackList.size() == 0;
