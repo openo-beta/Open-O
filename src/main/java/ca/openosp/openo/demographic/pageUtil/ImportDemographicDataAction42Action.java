@@ -1491,17 +1491,23 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             }
 
             //Patient notes
-            if (StringUtils.filled(dNote)) dd.addDemographiccust(demographicNo, dNote);
+            if (StringUtils.filled(dNote)) {
+                dd.addDemographiccust(demographicNo, dNote);
+            }
+
+            if (StringUtils.filled(extra)) {
+                dd.addDemographiccust(demographicNo, extra);
+            }
 
             //to dumpsite: Extra demographic data
-            if (StringUtils.filled(extra)) {
-                extra = Util.addLine("imported.cms4.2011.06", extra);
-                if (!"imported.cms4.2011.06".equals(extra)) {
-                    CaseManagementNote dmNote = prepareCMNote("2", null);
-                    dmNote.setNote(extra);
-                    saveLinkNote(dmNote, CaseManagementNoteLink.DEMOGRAPHIC, Long.valueOf(demographicNo));
-                }
-            }
+//            if (StringUtils.filled(extra)) {
+//                extra = Util.addLine("imported.cms4.2011.06", extra);
+//                if (!"imported.cms4.2011.06".equals(extra)) {
+//                    CaseManagementNote dmNote = prepareCMNote("2", null);
+//                    dmNote.setNote(extra);
+//                    saveLinkNote(dmNote, CaseManagementNoteLink.DEMOGRAPHIC, Long.valueOf(demographicNo));
+//                }
+//            }
 
             if (!workExt.equals(""))
                 demographicExtDao.addKey(primaryPhysician, Integer.parseInt(demographicNo), "wPhoneExt", workExt);
@@ -1738,8 +1744,13 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         stringBuilder.append(dataElement.getName()).append(": ");  //not prepending the phrase "Personal History" unnecessarily
                     stringBuilder.append(dataElement.getContent()).append("\n");
                 }
-                if (stringBuilder.capacity() > 0) {
+                if (stringBuilder.length() > 0) {
                     socialHist = stringBuilder.toString();
+                }
+
+                Date enteredDate = extractDateFromResidual(residualInformation);
+                if (enteredDate != null) {
+                    cmNote.setObservation_date(enteredDate);
                 }
 
                 cmNote.setNote(socialHist);
@@ -1747,12 +1758,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(PERSONALHISTORY);
 
-                //to dumpsite
-                socialHist = Util.addLine("imported.cms4.2011.06", socialHist);
-                Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                cmNote.setNote(socialHist);
-                saveLinkNote(hostNoteId, cmNote);
+//                //to dumpsite
+//                socialHist = Util.addLine("imported.cms4.2011.06", socialHist);
+//                Long hostNoteId = cmNote.getId();
+//                cmNote = prepareCMNote("2", null);
+//                cmNote.setNote(socialHist);
+//                saveLinkNote(hostNoteId, cmNote);
             }
 
             //FAMILY HISTORY
@@ -1775,20 +1786,35 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         familyHist = fHist[i].getDiagnosisProcedureCode().getStandardCodeDescription();
                     }
                 }
-                if (StringUtils.empty(familyHist)) familyHist = "Imported Family History";
-                cmNote.setNote(familyHist);
+                familyHist = StringUtils.noNull(familyHist);
+                familyHist += fHist[i].getRelationship() != null ? "\n" + fHist[i].getRelationship() : "";
+                familyHist += fHist[i].getNotes() != null ? "\n" + fHist[i].getNotes() : "";
+
+                cdsDt.ResidualInformation residualInfo = fHist[i].getResidualInfo();
+                if (residualInfo != null) {
+                    Date enteredDate = extractDateFromResidual(residualInfo);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(familyHist.trim())) {
+                    familyHist = "Imported Family History";
+                }
+
+                cmNote.setNote(familyHist.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(FAMILYHISTORY);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = StringUtils.noNull(fHist[i].getNotes());
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
+//                cmNote = prepareCMNote("2", null);
+//                String note = StringUtils.noNull(fHist[i].getNotes());
+//                cmNote.setNote(note);
+//                saveLinkNote(hostNoteId, cmNote);
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                 /*
                 String summary = fHist[i].getCategorySummaryLine();
                 if (StringUtils.empty(summary)) {
@@ -1798,12 +1824,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 */
                 //String diagCode = getCode(fHist[i].getDiagnosisProcedureCode(),"Diagnosis/Procedure");
                 //dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(fHist[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
+//                dump = Util.addLine(dump, getResidual(fHist[i].getResidualInfo()));
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(hostNoteId, cmNote);
+//                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -1862,21 +1888,39 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         medicalHist = pHealth[i].getDiagnosisProcedureCode().getStandardCodeDescription();
                     }
                 }
-                if (StringUtils.empty(medicalHist)) medicalHist = "Imported Medical History";
-                cmNote.setNote(medicalHist);
+                medicalHist = StringUtils.noNull(medicalHist);
+                medicalHist += (pHealth[i].getNotes() != null && !pHealth[i].getNotes().isEmpty()) ? "\n" + pHealth[i].getNotes() : "";
+
+                /*
+                 * try our best to extract the date from the residual information
+                 * It seems that some EMR's love to customize using the ResidualInformation tag
+                 */
+                cdsDt.ResidualInformation residualInfo = pHealth[i].getResidualInfo();
+                if (residualInfo != null) {
+                    Date enteredDate = extractDateFromResidual(residualInfo);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(medicalHist.trim())) {
+                    medicalHist = "Imported Medical History";
+                }
+
+                cmNote.setNote(medicalHist.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(FAMILYHISTORY);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = pHealth[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
+//                cmNote = prepareCMNote("2", null);
+//                String note = pHealth[i].getNotes();
+//                cmNote.setNote(note);
+//                saveLinkNote(hostNoteId, cmNote);
 
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                 /*
                 String summary = pHealth[i].getCategorySummaryLine();
                 if (StringUtils.empty(summary)) {
@@ -1884,15 +1928,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
                 dump = Util.addLine(dump, summary);
                 */
-                String diagCode = isICD9(pHealth[i].getDiagnosisProcedureCode()) || isICD9CM(pHealth[i].getDiagnosisProcedureCode()) || isICD10(pHealth[i].getDiagnosisProcedureCode()) ? null : getCode(pHealth[i].getDiagnosisProcedureCode(), "Diagnosis/Procedure");
-                dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(pHealth[i].getResidualInfo()));
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
+//                String diagCode = isICD9(pHealth[i].getDiagnosisProcedureCode()) || isICD9CM(pHealth[i].getDiagnosisProcedureCode()) || isICD10(pHealth[i].getDiagnosisProcedureCode()) ? null : getCode(pHealth[i].getDiagnosisProcedureCode(), "Diagnosis/Procedure");
+//                dump = Util.addLine(dump, diagCode);
+//                dump = Util.addLine(dump, getResidual(pHealth[i].getResidualInfo()));
+//
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(hostNoteId, cmNote);
+//                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -1954,21 +1998,35 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         ongConcerns = probList[i].getProblemDescription();
                     }
                 }
-                if (StringUtils.empty(ongConcerns)) ongConcerns = "Imported Concern";
-                cmNote.setNote(ongConcerns);
+                ongConcerns = StringUtils.noNull(ongConcerns);
+                ongConcerns += probList[i].getNotes() != null ? "\n" + probList[i].getNotes() : "";
+
+                ResidualInformation residualInformation = probList[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(ongConcerns.trim())) {
+                    ongConcerns = "Imported Concern";
+                }
+
+                cmNote.setNote(ongConcerns.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(PROBLEMLIST);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = probList[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
+//                cmNote = prepareCMNote("2", null);
+//                String note = probList[i].getNotes();
+//                cmNote.setNote(note);
+//                saveLinkNote(hostNoteId, cmNote);
 
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                     /*
                     String summary = probList[i].getCategorySummaryLine();
                     if (StringUtils.empty(summary)) {
@@ -1976,14 +2034,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     }
                     dump = Util.addLine(dump, summary);
                     */
-                String diagCode = isICD9(probList[i].getDiagnosisCode()) || isICD9CM(probList[i].getDiagnosisCode()) || isICD10(probList[i].getDiagnosisCode()) ? null : getCode(probList[i].getDiagnosisCode(), "Diagnosis");
-                dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(probList[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
+//                String diagCode = isICD9(probList[i].getDiagnosisCode()) || isICD9CM(probList[i].getDiagnosisCode()) || isICD10(probList[i].getDiagnosisCode()) ? null : getCode(probList[i].getDiagnosisCode(), "Diagnosis");
+//                dump = Util.addLine(dump, diagCode);
+//                dump = Util.addLine(dump, getResidual(probList[i].getResidualInfo()));
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(hostNoteId, cmNote);
+//                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -2029,20 +2087,34 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 //main field
                 String riskFactors = rFactors[i].getRiskFactor();
-                if (StringUtils.empty(riskFactors)) riskFactors = "Imported Risk Factor";
-                cmNote.setNote(riskFactors);
+                riskFactors = StringUtils.noNull(riskFactors);
+                riskFactors += rFactors[i].getNotes() != null ? "\n" + rFactors[i].getNotes() : "";
+
+                ResidualInformation residualInformation = rFactors[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(riskFactors.trim())) {
+                    riskFactors = "Imported Risk Factor";
+                }
+
+                cmNote.setNote(riskFactors.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(RISKFACTOR);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = rFactors[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
+//                cmNote = prepareCMNote("2", null);
+//                String note = rFactors[i].getNotes();
+//                cmNote.setNote(note);
+//                saveLinkNote(hostNoteId, cmNote);
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                     /*
                     String summary = rFactors[i].getCategorySummaryLine();
                     if (StringUtils.empty(summary)) {
@@ -2050,12 +2122,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     }
                     dump = Util.addLine(dump, summary);
                     */
-                dump = Util.addLine(dump, getResidual(rFactors[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
+//                dump = Util.addLine(dump, getResidual(rFactors[i].getResidualInfo()));
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(hostNoteId, cmNote);
+//                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -2105,19 +2177,30 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     err_data.add("Error! No Alert Description (" + (i + 1) + ")");
                     reminders = "Imported Alert";
                 }
+
+                reminders += alerts[i].getNotes() != null ? "\n" + alerts[i].getNotes() : "";
+
+                ResidualInformation residualInformation = alerts[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
                 cmNote.setNote(reminders);
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(ALERT);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = alerts[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
+//                cmNote = prepareCMNote("2", null);
+//                String note = alerts[i].getNotes();
+//                cmNote.setNote(note);
+//                saveLinkNote(hostNoteId, cmNote);
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                     /*
                     String summary = alerts[i].getCategorySummaryLine();
                     if (StringUtils.empty(summary)) {
@@ -2125,12 +2208,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     }
                     dump = Util.addLine(dump, summary);
                     */
-                dump = Util.addLine(dump, getResidual(alerts[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
+//                dump = Util.addLine(dump, getResidual(alerts[i].getResidualInfo()));
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(hostNoteId, cmNote);
+//                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -2214,12 +2297,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 //annotation
                 String note = StringUtils.noNull(aaReactArray[i].getNotes());
-                CaseManagementNote cmNote = prepareCMNote("2", null);
-                cmNote.setNote(note);
-                saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
+                if (StringUtils.filled(note)) {
+                    CaseManagementNote cmNote = prepareCMNote("1", null);
+                    cmNote.setObservation_date(entryDateDate);
+                    cmNote.setNote(note);
+                    saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
+                }
 
                 //to dumpsite
-                String dump = "imported.cms4.2011.06";
+//                String dump = "imported.cms4.2011.06";
                     /*
                     String summary = aaReactArray[i].getCategorySummaryLine();
                     if (StringUtils.empty(summary)) {
@@ -2227,16 +2313,16 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     }
                     dump = Util.addLine(dump, summary);
                     */
-                dump = Util.addLine(dump, alg_extra);
-                dump = Util.addLine(dump, getResidual(aaReactArray[i].getResidualInfo()));
-                if (aaReactArray[i].getReactionType() != null)
-                    dump = Util.addLine(dump, "Reaction Type=" + aaReactArray[i].getReactionType().toString()); //conditional added because some imports are missing this information and results in NPE
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
-                }
+//                dump = Util.addLine(dump, alg_extra);
+//                dump = Util.addLine(dump, getResidual(aaReactArray[i].getResidualInfo()));
+//                if (aaReactArray[i].getReactionType() != null)
+//                    dump = Util.addLine(dump, "Reaction Type=" + aaReactArray[i].getReactionType().toString()); //conditional added because some imports are missing this information and results in NPE
+//
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
+//                }
             }
 
 
@@ -2498,6 +2584,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     drug.setProviderNo("-1");
                 }
 
+                if (StringUtils.filled(medArray[i].getNotes()) && StringUtils.empty(drug.getSpecialInstruction())) {
+                    drug.setSpecialInstruction(medArray[i].getNotes());
+                }
+
                 drug.setPosition(0);
 
                 //use drugref to add more info to the record
@@ -2544,21 +2634,24 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_WRITTENDATE, writtenDateFormat);
 
                 //annotation
-                CaseManagementNote cmNote = prepareCMNote("2", null);
-                String note = StringUtils.noNull(medArray[i].getNotes());
-                cmNote.setNote(note);
-                saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                dump = Util.addLine(dump, getResidual(medArray[i].getResidualInfo()));
-                dump = Util.addLine(dump, "Prescription Id: ", medArray[i].getPrescriptionIdentifier());
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
+                if (StringUtils.filled(medArray[i].getNotes())) {
+                    CaseManagementNote cmNote = prepareCMNote("1", null);
+                    String note = StringUtils.noNull(medArray[i].getNotes());
+                    cmNote.setObservation_date(dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
+                    cmNote.setNote(note);
                     saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
                 }
+
+                //to dumpsite
+//                String dump = "imported.cms4.2011.06";
+//                dump = Util.addLine(dump, getResidual(medArray[i].getResidualInfo()));
+//                dump = Util.addLine(dump, "Prescription Id: ", medArray[i].getPrescriptionIdentifier());
+//
+//                if (!"imported.cms4.2011.06".equals(dump)) {
+//                    cmNote = prepareCMNote("2", null);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
+//                }
             }
 
 
@@ -2658,18 +2751,23 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 addOneEntry(IMMUNIZATION);
 
-                //to dumpsite: Extra immunization data
+                /*
+                 * to dumpsite: Extra immunization data
+                 * back-up to encounter notes, just in case
+                 */
                 if (StringUtils.filled(immExtra) && preventionId >= 0) {
-                    immExtra = Util.addLine("imported.cms4.2011.06", immExtra);
-                    CaseManagementNote imNote = prepareCMNote("2", null);
+                    immExtra = Util.addHeading("imported.CDS.5", "Immunization Note", immExtra);
+                    CaseManagementNote imNote = prepareCMNote("1", null);
                     imNote.setNote(immExtra);
+                    imNote.setObservation_date(dateTimeFPtoDate(immuArray[i].getDate(), timeShiftInDays));
+                    imNote.setSigned(Boolean.TRUE);
+                    imNote.setArchived(true);
                     saveLinkNote(imNote, CaseManagementNoteLink.PREVENTIONS, Long.valueOf(preventionId));
                 }
             }
 
             //LABORATORY RESULTS
-            LaboratoryResults[] labResultArr = patientRec.getLaboratoryResultsArray();
-            importLabs(loggedInInfo, labResultArr);
+            importLabs(loggedInInfo, patientRec.getLaboratoryResultsArray());
 
 
             //APPOINTMENTS
@@ -2763,12 +2861,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 addOneEntry(APPOINTMENT);
 
-                if (failedToMapStatus) {
-                    String dump = Util.addLine("imported.cms4.2011.06", "Appointment Status:", apptStatus);
-                    CaseManagementNote imNote = prepareCMNote("2", null);
-                    imNote.setNote(dump);
-                    saveLinkNote(imNote, CaseManagementNoteLink.APPOINTMENT, Long.valueOf(appt.getId()));
-                }
+//                if (failedToMapStatus) {
+//                    String dump = Util.addLine("imported.cms4.2011.06", "Appointment Status:", apptStatus);
+//                    CaseManagementNote imNote = prepareCMNote("2", null);
+//                    imNote.setNote(dump);
+//                    saveLinkNote(imNote, CaseManagementNoteLink.APPOINTMENT, Long.valueOf(appt.getId()));
+//                }
 
             }
 
@@ -3001,7 +3099,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             }
 
                             if (repR[i].getMedia() != null) {
-                                reportExtra = Util.addLine(reportExtra, "Media: ", repR[i].getMedia().toString());
+                                reportExtra = Util.addLine(reportExtra, docDesc);
                             }
 
                             SourceAuthorPhysician authorPhysician = repR[i].getSourceAuthorPhysician();
@@ -3044,12 +3142,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             else addOneEntry(REPORTTEXT);
 
 
-                            String notes = Util.addLine("Report Notes:", repR[i].getNotes());
-                            if (!"Report Notes:".equals(notes)) {
-                                CaseManagementNote rpNote1 = prepareCMNote("2", null);
-                                rpNote1.setNote(notes);
-                                saveLinkNote(rpNote1, CaseManagementNoteLink.DOCUMENT, Long.valueOf(docNum));
-                            }
 
                             if (repR[i].getReportReviewedArray() != null && repR[i].getReportReviewedArray().length > 1) {
                                 DocumentExtraReviewerDao derDao = SpringUtils.getBean(DocumentExtraReviewerDao.class);
@@ -3069,10 +3161,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                     derDao.persist(der);
                                 }
                             }
-                            //to dumpsite: Extra report data
-                            if (StringUtils.filled(reportExtra)) {
-                                reportExtra = Util.addLine("imported.cms4.2011.06", reportExtra);
-                                CaseManagementNote rpNote = prepareCMNote("2", null);
+
+                            if (StringUtils.filled(reportExtra) || StringUtils.filled(repR[i].getNotes())) {
+                                reportExtra = Util.addHeading("imported.CDS.5", "Document", reportExtra);
+                                reportExtra = Util.addLine(reportExtra, repR[i].getNotes());
+                                CaseManagementNote rpNote = prepareCMNote("1", null);
+                                if (StringUtils.filled(observationDate)) {
+                                    rpNote.setObservation_date(Util.calDate(observationDate).getTime());
+                                }
                                 rpNote.setNote(reportExtra);
                                 saveLinkNote(rpNote, CaseManagementNoteLink.DOCUMENT, Long.valueOf(docNum));
                             }
@@ -3284,19 +3380,27 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             //NEW CATEGORY - data that doesn't fit into other categories
             NewCategory[] newCategories = patientRec.getNewCategoryArray();
-            String extraCategoryData = "";
+
             for (int i = 0; i < newCategories.length; i++) {
                 NewCategory ce = newCategories[i];
+                String extraCategoryData = Util.addHeading("imported.CDS.5", "Extra Data", ce.getCategoryName());
+                extraCategoryData = Util.addLine(extraCategoryData, ce.getCategoryDescription());
 
-                Util.addLine("Uncategorized Data: ", ce.getCategoryName() + " : " + ce.getCategoryDescription());
-                for (int x = 0; x < ce.getResidualInfoArray().length; x++) {
-                    Util.addLine(extraCategoryData, getResidual(ce.getResidualInfoArray(x)));
+                Date newCategoryDate = null;
+                for (ResidualInformation residualInformation : ce.getResidualInfoArray()) {
+                    Date residualDate = extractDateFromResidual(residualInformation);
+                    if (residualDate != null) {
+                        newCategoryDate = residualDate;
+                    }
+                    extraCategoryData = Util.addLine(extraCategoryData, getResidual(residualInformation));
                 }
-            }
-            if (StringUtils.filled(extraCategoryData)) {
-                extra = Util.addLine("imported.cms4.2011.06", extra);
-                CaseManagementNote dmNote = prepareCMNote("2", null);
-                dmNote.setNote(extra);
+
+                CaseManagementNote dmNote = prepareCMNote("1", null);
+                if (newCategoryDate != null) {
+                    dmNote.setObservation_date(newCategoryDate);
+                }
+
+                dmNote.setNote(extraCategoryData);
                 saveLinkNote(dmNote, CaseManagementNoteLink.DEMOGRAPHIC, Long.valueOf(demographicNo));
             }
 
@@ -3327,12 +3431,21 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 if (cNotes[i].getEventDateTime() != null) {
                     observeDate = dateTimeFPtoDate(cNotes[i].getEventDateTime(), timeShiftInDays);
                     //if (cNotes[i].getEnteredDateTime()==null) createDate = observeDate;
-
+                    createDate = observeDate;
                 }
+
                 //NOTE: sets the createdate and observationdate to current datetime if they are not set in XML.
                 CaseManagementNote cmNote = prepareCMNote("1", null);
                 cmNote.setCreate_date(createDate);
                 cmNote.setObservation_date(observeDate);
+
+                // build the encounter note
+                String noteType = cNotes[i].getNoteType();
+                if (StringUtils.filled(noteType)) {
+                    noteType = Util.addHeading("imported.CDS.5", "Note Type", noteType);
+                    encounter = noteType + "\n\n" + encounter;
+                }
+
                 cmNote.setNote(encounter);
 
                 String uuid = null;
@@ -3419,14 +3532,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
 
                 //to dumpsite
-                String noteType = cNotes[i].getNoteType();
-                if (StringUtils.filled(noteType)) {
-                    noteType = Util.addLine("imported.cms4.2011.06", "Note Type: ", noteType);
-                }
-
-                CaseManagementNote dumpNote = prepareCMNote("2", null);
-                dumpNote.setNote(noteType);
-                saveLinkNote(cmNote.getId(), dumpNote);
+//                String noteType = cNotes[i].getNoteType();
+//                if (StringUtils.filled(noteType)) {
+//                    noteType = Util.addLine("imported.cms4.2011.06", "Note Type: ", noteType);
+//                }
+//
+//                CaseManagementNote dumpNote = prepareCMNote("2", null);
+//                dumpNote.setNote(noteType);
+//                saveLinkNote(cmNote.getId(), dumpNote);
             }
 
         }
@@ -4233,6 +4346,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return getCountrySubDivCode(pcStr);
     }
 
+    /**
+     * Finds the date in residual information, for use as the note date.
+     *
+     * @param resInfo cdsDt.ResidualInformation the residual information of a CDS record
+     * @return Date the last "date" data element in yyyy-MM-dd form, or null when there is none
+     *         or it can not be read
+     * @since 2026-09-04
+     */
+    Date extractDateFromResidual(cdsDt.ResidualInformation resInfo) {
+        Date date = null;
+        for (cdsDt.ResidualInformation.DataElement dataElement : resInfo.getDataElementArray()) {
+            String dataType = dataElement.getDataType();
+            String dataValue = dataElement.getContent();
+            if ("date".equalsIgnoreCase(dataType) && dataValue != null && !dataValue.isEmpty()) {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+                try {
+                    date = sdf.parse(dataValue);
+                } catch (ParseException e) {
+                    // a date in another format keeps the import date instead of failing the import
+                    logger.warn("Residual date not in yyyy-MM-dd form, import date used");
+                }
+            }
+        }
+        return date;
+    }
+
     String getResidual(cdsDt.ResidualInformation resInfo) {
         String ret = "";
         if (resInfo == null) return ret;
@@ -4373,6 +4512,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return msgs;
     }
 
+    /**
+     * Prepares a CaseManagementNote object with predefined fields and values.
+     *
+     * @param caisi_role String the role of the reporter, "1" for doctor or "2" for nurse
+     *                   (role 2 notes are hidden in the eChart); null or another value gives "1"
+     * @param uuid String the unique identifier for the note; when null or empty a new UUID is generated
+     * @return CaseManagementNote a note with the import provider, program and dates filled in
+     */
     CaseManagementNote prepareCMNote(String caisi_role, String uuid) {
         CaseManagementNote cmNote = new CaseManagementNote();
         cmNote.setUpdate_date(new Date());
@@ -4401,6 +4548,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         saveLinkNote(cmn, tableName, tableId, null);
     }
 
+    /**
+     * Saves a case management note and links it to a specified table and identifier.
+     *
+     * @param cmn CaseManagementNote the note to save; nothing is saved when its text is empty
+     * @param tableName Integer the table the note is linked to, a CaseManagementNoteLink constant
+     * @param tableId Long the id of the row in that table
+     * @param otherId String an additional identifier for the note link, may be null
+     */
     void saveLinkNote(CaseManagementNote cmn, Integer tableName, Long tableId, String otherId) {
         if (StringUtils.filled(cmn.getNote())) {
             caseManagementManager.saveNoteSimple(cmn);    //new note id created
@@ -4973,7 +5128,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 String labInfo = getLabDline(labResult, 0);
                 labInfo = cleanEncounterText(labInfo);
                 if (StringUtils.filled(labInfo)) {
-                    String dump = Util.addHeading("imported.cms5.2017.06", "Lab", labResult.getTestName());
+                    String dump = Util.addHeading("imported.CDS.5", "Lab", labResult.getTestName());
                     dump = Util.addLine(dump, labInfo);
                     CaseManagementNote cmNote = prepareCMNote("2", null);
                     DateTimeFullOrPartial dateTime = labResult.getCollectionDateTime();
