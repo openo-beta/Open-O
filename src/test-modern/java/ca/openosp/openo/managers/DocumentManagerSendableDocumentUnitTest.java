@@ -25,25 +25,31 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
  * Tests for the document manager's rule for sending a document from the document view:
  * {@link DocumentManagerImpl#getLinkedDemographicNo(LoggedInInfo, Integer)} and
- * {@link DocumentManagerImpl#getSendableDemographicNo(LoggedInInfo, Document)}.
+ * {@link DocumentManagerImpl#checkSendable(LoggedInInfo, Document, int)}.
  *
  * <p>The contract: a document has one {@code ctl_document} link, and counts as filed to a patient only when
  * that link is a demographic link to a real patient. An uploaded document is linked to patient -1 until staff
  * save a patient, and a document in a provider's inbox is linked to that provider. A document can be faxed or
- * emailed only for the patient it is filed to, by a user who may read that patient's documents and open the
- * patient's record, and only when it isn't deleted. The deleted check comes after the access checks.</p>
+ * emailed only by a user with the eChart documents right that rendering it needs, who may read the linked
+ * patient's documents and open the patient's record; only when it isn't deleted; and only for the patient the
+ * document view showed, so a document moved to another chart since isn't sent. The deleted and other-patient
+ * checks come after the access checks.</p>
  *
  * @since 2026-11-25
  */
@@ -58,6 +64,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
 
     private static final int DOCUMENT_NO = 15;
     private static final int DEMOGRAPHIC_NO = 3001;
+    private static final int OTHER_DEMOGRAPHIC_NO = 3002;
 
     @Mock
     private SecurityInfoManager securityInfoManager;
@@ -82,6 +89,13 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
         when(securityInfoManager.hasPrivilege(any(), eq("_edoc"), eq("r"), anyString())).thenReturn(true);
         when(securityInfoManager.hasPrivilege(any(), eq("_edoc"), eq(SecurityInfoManager.READ), anyInt())).thenReturn(true);
         when(securityInfoManager.isAllowedAccessToPatientRecord(any(), eq(DEMOGRAPHIC_NO))).thenReturn(true);
+        givenEchartDocumentsRight(true);
+    }
+
+    // The right DocumentManager.renderDocument needs, which sending a document needs too
+    private void givenEchartDocumentsRight(boolean granted) {
+        when(securityInfoManager.hasPrivilege(any(), eq("_newCasemgmt.documents"), eq(SecurityInfoManager.READ),
+                isNull(String.class))).thenReturn(granted);
     }
 
     @AfterEach
@@ -160,21 +174,43 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
     }
 
     @Nested
-    @DisplayName("getSendableDemographicNo")
-    class GetSendableDemographicNo {
+    @DisplayName("checkSendable")
+    class CheckSendable {
 
         @Test
-        @DisplayName("should return the patient when an active document is filed to a patient the user may open")
-        void shouldReturnPatient_whenDocumentIsSendable() throws Exception {
+        @DisplayName("should accept an active document filed to the patient the view showed, whom the user may open")
+        void shouldAccept_whenDocumentIsSendable() {
             givenLink("demographic", DEMOGRAPHIC_NO);
 
-            assertThat(documentManager.getSendableDemographicNo(loggedInInfo, document('A'))).isEqualTo(DEMOGRAPHIC_NO);
+            assertThatCode(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("should refuse when the document is now filed to another patient than the view showed")
+        void shouldRefuse_whenDocumentIsFiledToAnotherPatient() {
+            givenLink("demographic", OTHER_DEMOGRAPHIC_NO);
+            when(securityInfoManager.isAllowedAccessToPatientRecord(any(), eq(OTHER_DEMOGRAPHIC_NO))).thenReturn(true);
+
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
+                    .isInstanceOf(DocumentNotSendableException.class)
+                    .hasMessage("It isn't linked to this patient.");
+        }
+
+        @Test
+        @DisplayName("should not say the document moved to a user who can't open the patient it moved to")
+        void shouldThrowSecurityException_beforeSayingFiledToAnotherPatient() {
+            givenLink("demographic", OTHER_DEMOGRAPHIC_NO);
+            when(securityInfoManager.isAllowedAccessToPatientRecord(any(), eq(OTHER_DEMOGRAPHIC_NO))).thenReturn(false);
+
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
+                    .isInstanceOf(SecurityException.class);
         }
 
         @Test
         @DisplayName("should refuse as deleted when the document wasn't found")
         void shouldRefuseAsDeleted_whenDocumentIsMissing() {
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, null))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, null, DEMOGRAPHIC_NO))
                     .isInstanceOf(DocumentNotSendableException.class)
                     .hasMessage("It has been deleted.");
         }
@@ -184,7 +220,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
         void shouldRefuseAsDeleted_whenDocumentIsDeleted() {
             givenLink("demographic", DEMOGRAPHIC_NO);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('D')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('D'), DEMOGRAPHIC_NO))
                     .isInstanceOf(DocumentNotSendableException.class)
                     .hasMessage("It has been deleted.");
         }
@@ -194,7 +230,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
         void shouldRefuseAsUnlinked_whenDocumentIsLinkedToNoPatient() {
             givenLink("demographic", -1);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('A')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
                     .isInstanceOf(DocumentNotSendableException.class)
                     .hasMessage("It isn't linked to a patient.");
         }
@@ -204,7 +240,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
         void shouldRefuseAsUnlinked_whenDocumentIsInProviderInbox() {
             givenLink("providers", 999998);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('A')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
                     .isInstanceOf(DocumentNotSendableException.class)
                     .hasMessage("It isn't linked to a patient.");
         }
@@ -215,7 +251,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
             givenLink("demographic", DEMOGRAPHIC_NO);
             when(securityInfoManager.hasPrivilege(any(), eq("_edoc"), eq(SecurityInfoManager.READ), anyInt())).thenReturn(false);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('A')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
                     .isInstanceOf(SecurityException.class)
                     .hasMessageContaining("_edoc");
         }
@@ -226,7 +262,7 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
             givenLink("demographic", DEMOGRAPHIC_NO);
             when(securityInfoManager.isAllowedAccessToPatientRecord(any(), eq(DEMOGRAPHIC_NO))).thenReturn(false);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('A')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
                     .isInstanceOf(SecurityException.class);
         }
 
@@ -236,8 +272,20 @@ class DocumentManagerSendableDocumentUnitTest extends OpenOUnitTestBase {
             givenLink("demographic", DEMOGRAPHIC_NO);
             when(securityInfoManager.isAllowedAccessToPatientRecord(any(), eq(DEMOGRAPHIC_NO))).thenReturn(false);
 
-            assertThatThrownBy(() -> documentManager.getSendableDemographicNo(loggedInInfo, document('D')))
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('D'), DEMOGRAPHIC_NO))
                     .isInstanceOf(SecurityException.class);
+        }
+
+        @Test
+        @DisplayName("should refuse, before looking up the patient, when the user may not read eChart documents")
+        void shouldThrowSecurityException_whenUserCannotReadEchartDocuments() {
+            givenLink("demographic", DEMOGRAPHIC_NO);
+            givenEchartDocumentsRight(false);
+
+            assertThatThrownBy(() -> documentManager.checkSendable(loggedInInfo, document('A'), DEMOGRAPHIC_NO))
+                    .isInstanceOf(SecurityException.class)
+                    .hasMessageContaining("_newCasemgmt.documents");
+            verify(ctlDocumentDao, never()).getCtrlDocument(anyInt());
         }
     }
 }

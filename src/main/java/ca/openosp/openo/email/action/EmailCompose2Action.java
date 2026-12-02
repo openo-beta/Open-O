@@ -258,21 +258,24 @@ public class EmailCompose2Action extends ActionSupport {
     /**
      * Prepares the compose page for emailing one patient document from the document view.
      *
-     * <p>The patient comes from the document itself, so the email can only go to the patient the
-     * document is filed to, at the addresses on file. The subject and message start blank, and
-     * encryption starts on, as for an eForm that doesn't set it. Send posts to sendDirectEmail with
-     * this page's key; Cancel closes the popup.</p>
+     * <p>The email goes to the patient the document view showed, whose consent the Email button checked,
+     * at the addresses on file. The document manager's rule for sending a document checks that the
+     * document is still filed to that patient, as for a fax. The subject and message start blank, and
+     * encryption starts on, as for an eForm that doesn't set it. Send posts to sendDirectEmail with this
+     * page's key; Cancel closes the popup.</p>
      *
-     * <p>When the document can't be emailed (missing, deleted, not filed to a patient, or not a PDF or
-     * an image), the compose page alerts the reason and closes.</p>
+     * <p>When the document can't be emailed (missing, deleted, not filed to a patient or now filed to
+     * another one, or not a PDF or an image), the compose page alerts the reason and closes.</p>
      *
      * Request Parameters:
      * <ul>
      *   <li>documentNo (String) - the document to email</li>
+     *   <li>demographicNo (String) - the patient the document view showed</li>
      * </ul>
      *
      * @return String the Struts2 result name "compose"
-     * @throws SecurityException if the user may not send emails, read the patient's documents or open the patient's record
+     * @throws SecurityException if the user may not send emails, read eChart documents or the patient's documents,
+     *                           or open the patient's record
      * @since 2026-11-25
      */
     public String prepareComposeDocumentMailer() {
@@ -281,17 +284,18 @@ public class EmailCompose2Action extends ActionSupport {
         if (!securityInfoManager.hasPrivilege(loggedInInfo, "_email", SecurityInfoManager.WRITE, null)) {
             throw new SecurityException("missing required sec object (_email)");
         }
+        // The document, and the patient the document view showed, whose consent the Email button checked
         String documentNo = request.getParameter("documentNo");
-        if (documentNo == null || !documentNo.matches("\\d{1,9}")) {
+        String viewedDemographicNo = request.getParameter("demographicNo");
+        if (!isId(documentNo) || !isId(viewedDemographicNo)) {
             return composePageError(DOCUMENT_NOT_EMAILED + "No document was given.");
         }
         int documentId = Integer.parseInt(documentNo);
+        int demographicNo = Integer.parseInt(viewedDemographicNo);
 
-        // The email goes to the patient the document is filed to
-        int demographicNo;
         List<EmailAttachment> emailAttachmentList;
         try {
-            demographicNo = documentManager.getSendableDemographicNo(loggedInInfo, documentManager.getDocument(loggedInInfo, documentId));
+            documentManager.checkSendable(loggedInInfo, documentManager.getDocument(loggedInInfo, documentId), demographicNo);
             emailAttachmentList = emailComposeManager.prepareEDocAttachments(loggedInInfo, new String[]{documentNo});
         } catch (DocumentNotSendableException e) {
             return composePageError(DOCUMENT_NOT_EMAILED + e.getMessage());
@@ -355,6 +359,11 @@ public class EmailCompose2Action extends ActionSupport {
         request.setAttribute("isEmailError", true);
         request.setAttribute("emailErrorMessage", message);
         return "compose";
+    }
+
+    // A record number as the request sends it: 1 to 9 digits, so it always parses as an int
+    private static boolean isId(String parameter) {
+        return parameter != null && parameter.matches("\\d{1,9}");
     }
 
     /**

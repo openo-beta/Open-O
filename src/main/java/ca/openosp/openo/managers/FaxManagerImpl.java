@@ -34,9 +34,7 @@ import ca.openosp.openo.commn.dao.ClinicDAO;
 import ca.openosp.openo.commn.dao.FaxClientLogDao;
 import ca.openosp.openo.commn.dao.FaxConfigDao;
 import ca.openosp.openo.commn.dao.FaxJobDao;
-import ca.openosp.openo.commn.exception.DocumentNotSendableException;
 import ca.openosp.openo.commn.model.Clinic;
-import ca.openosp.openo.commn.model.Document;
 import ca.openosp.openo.commn.model.FaxClientLog;
 import ca.openosp.openo.commn.model.FaxConfig;
 import ca.openosp.openo.commn.model.FaxJob;
@@ -173,11 +171,8 @@ public class FaxManagerImpl implements FaxManager {
      */
     @Override
     public Path renderDocument(LoggedInInfo loggedInInfo, int documentNo, int demographicNo) throws PDFGenerationException {
-        Document document = documentManager.getDocument(loggedInInfo, documentNo);
         // The fax is recorded against the patient the document view showed, so the document must be filed to that patient
-        if (documentManager.getSendableDemographicNo(loggedInInfo, document) != demographicNo) {
-            throw new DocumentNotSendableException("It isn't linked to this patient.");
-        }
+        documentManager.checkSendable(loggedInInfo, documentManager.getDocument(loggedInInfo, documentNo), demographicNo);
 
         logger.info("Rendering document number " + documentNo + " for fax preview.");
 

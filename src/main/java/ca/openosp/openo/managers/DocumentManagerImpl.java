@@ -126,24 +126,30 @@ public class DocumentManagerImpl implements DocumentManager {
     }
 
     @Override
-    public int getSendableDemographicNo(LoggedInInfo loggedInInfo, Document document) throws DocumentNotSendableException {
+    public void checkSendable(LoggedInInfo loggedInInfo, Document document, int demographicNo) throws DocumentNotSendableException {
         if (document == null) {
             throw new DocumentNotSendableException("It has been deleted.");
         }
-        Integer demographicNo = getLinkedDemographicNo(loggedInInfo, document.getDocumentNo());
-        if (demographicNo == null) {
+        // The right renderDocument needs, checked before anything about the document is looked up
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_newCasemgmt.documents", SecurityInfoManager.READ, null)) {
+            throw new SecurityException("missing required sec object (_newCasemgmt.documents)");
+        }
+        Integer linkedDemographicNo = getLinkedDemographicNo(loggedInInfo, document.getDocumentNo());
+        if (linkedDemographicNo == null) {
             throw new DocumentNotSendableException("It isn't linked to a patient.");
         }
-        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_edoc", SecurityInfoManager.READ, demographicNo)) {
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_edoc", SecurityInfoManager.READ, linkedDemographicNo)) {
             throw new SecurityException("missing required sec object (_edoc)");
         }
-        if (!securityInfoManager.isAllowedAccessToPatientRecord(loggedInInfo, demographicNo)) {
+        if (!securityInfoManager.isAllowedAccessToPatientRecord(loggedInInfo, linkedDemographicNo)) {
             throw new SecurityException("Unauthorized access to patient record");
         }
         if (document.getStatus() == Document.STATUS_DELETED) {
             throw new DocumentNotSendableException("It has been deleted.");
         }
-        return demographicNo;
+        if (linkedDemographicNo != demographicNo) {
+            throw new DocumentNotSendableException("It isn't linked to this patient.");
+        }
     }
 
     /**
