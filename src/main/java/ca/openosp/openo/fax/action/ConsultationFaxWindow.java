@@ -80,7 +80,7 @@ public final class ConsultationFaxWindow {
         if (attachedDocumentList != null) {
             for (EDoc documentItem : attachedDocumentList) {
                 String description = documentItem.getDescription();
-                if (description == null || description == "") {
+                if (description == null || description.isEmpty()) {
                     description = documentItem.getFileName();
                 }
                 documents.add(description);
