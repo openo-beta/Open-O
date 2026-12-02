@@ -175,11 +175,65 @@
         <%
             }%>
     }
+
+    // Links the lab, then opens the patient's eChart in the shared "encounter" window that the patient search and
+    // schedule use, so linking a lab does not open a second eChart of a patient whose eChart is already open.
+    // Returns true to fall back to the plain form submit, which opens the eChart in this window.
+    function linkAndOpenEChart(event) {
+        const submitter = event.submitter;
+        if (window.name === 'encounter' || submitter == null) {
+            return true;
+        }
+        const eChart = window.open('', 'encounter', 'height=700,width=980,status=yes,location=no,scrollbars=yes,menubars=no,toolbars=no,resizable=yes');
+        if (eChart == null) {
+            return true;
+        }
+        // Brought to the front here, during the click, because the browser only raises a window from a click
+        eChart.focus();
+        const newWindow = eChart.location.href === 'about:blank';
+        const labPage = window.opener;
+        const form = document.addform;
+        const data = new URLSearchParams(new FormData(form));
+        data.append(submitter.name, submitter.value);
+        fetch(form.action, {method: 'POST', body: data})
+            .then(function (response) {
+                const target = new URL(response.url);
+                if (!target.pathname.endsWith('/oscarMDS/OpenEChart.jsp')) {
+                    // Linking did not reach the eChart: show the response here, as the plain submit would
+                    if (newWindow) {
+                        eChart.close();
+                    }
+                    window.location.href = response.url;
+                    return;
+                }
+                // The lab page is reloaded when the lab was also routed to the patient's MRP, as OpenEChart.jsp does for its opener
+                if (target.searchParams.get('mrpAttached') === 'true' && labPage && !labPage.closed) {
+                    labPage.location.reload();
+                }
+                target.searchParams.delete('mrpAttached');
+                eChart.location.href = target.href;
+                eChart.focus();
+                window.close();
+            })
+            .catch(function () {
+                if (newWindow) {
+                    eChart.close();
+                }
+                // A plain submit does not send the clicked button, so its patient number goes in a hidden field
+                const patient = document.createElement('input');
+                patient.type = 'hidden';
+                patient.name = submitter.name;
+                patient.value = submitter.value;
+                form.appendChild(patient);
+                form.submit();
+            });
+        return false;
+    }
 </script>
 <CENTER>
     <table width="100%" border="1" cellpadding="0" cellspacing="1"
            bgcolor="#ffffff">
-        <form method="post" name="addform" action="PatientMatch.do"><input
+        <form method="post" name="addform" action="PatientMatch.do" onsubmit="return linkAndOpenEChart(event)"><input
                 type="hidden" name="labNo" value="<%=request.getParameter("labNo")%>">
             <input type="hidden" name="labType"
                    value="<%=request.getParameter("labType")%>"/>
