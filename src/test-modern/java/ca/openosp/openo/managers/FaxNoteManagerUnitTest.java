@@ -68,8 +68,9 @@ import static org.mockito.Mockito.when;
  * the recipient and each copy as typed, the cover page, when it was queued and each fax's ID), an internal comment
  * when one was typed, and says the fax was queued, not sent, by the sender's signature name. Only a user who may use
  * the fax window and open the patient's record can add it, and only for a consultation request, eForm or document
- * that still exists and is filed to that patient. The fax window adds it once every fax was queued, unless staff chose
- * "Do not add to patient chart" ({@link FaxNoteManager#isFaxNoteWanted(List, String)}).</p>
+ * that still exists and is filed to that patient. The fax window adds it when at least one fax was queued, unless
+ * staff chose "Do not add to patient chart" ({@link FaxNoteManager#isFaxNoteWanted(List, String)}); a fax that failed
+ * won't go out, so the note neither lists nor links it.</p>
  *
  * <p>Reading it back needs the fax window's right, access to the patient's record and the right to read what was
  * faxed, and gives what was faxed, the fax account, the recipient and the copies in the order they were sent.</p>
@@ -185,6 +186,12 @@ class FaxNoteManagerUnitTest extends OpenOUnitTestBase {
         return faxJob;
     }
 
+    // A fax job that couldn't be queued, for example when its cover page couldn't be added
+    private static FaxJob failed(FaxJob faxJob) {
+        faxJob.setStatus(FaxJob.STATUS.ERROR);
+        return faxJob;
+    }
+
     private static List<FaxJob> oneRecipient() {
         return List.of(job(317, "Dr. FAKE Neuro", "5550100144"));
     }
@@ -220,6 +227,26 @@ class FaxNoteManagerUnitTest extends OpenOUnitTestBase {
             assertThat(links.getAllValues())
                     .extracting(CaseManagementNoteLink::getTableName, CaseManagementNoteLink::getTableId, CaseManagementNoteLink::getNoteId)
                     .containsExactly(tuple(CaseManagementNoteLink.FAX, 317L, NOTE_ID), tuple(CaseManagementNoteLink.FAX, 318L, NOTE_ID));
+        }
+
+        @Test
+        @DisplayName("should link only the queued fax jobs when a copy failed, so View reopens only what went out")
+        void shouldLinkOnlyQueuedFaxJobs_whenCopyFailed() {
+            addFaxNote(List.of(job(317, "Dr. FAKE Neuro", "5550100144"), failed(job(318, "FAKE Clinic", "5550100155"))), false, null, null);
+
+            ArgumentCaptor<CaseManagementNoteLink> links = ArgumentCaptor.forClass(CaseManagementNoteLink.class);
+            verify(caseManagementManager).saveNoteLink(links.capture());
+            assertThat(links.getValue().getTableId()).isEqualTo(317L);
+        }
+
+        @Test
+        @DisplayName("should refuse without saving when no fax was queued")
+        void shouldRefuse_whenNoFaxQueued() {
+            assertThatThrownBy(() -> faxNoteManager.addFaxNote(loggedInInfo, TransactionType.DOCUMENT, DOCUMENT_NO,
+                    DEMOGRAPHIC_NO, List.of(failed(job(317, "Dr. FAKE Neuro", "5550100144"))), false, null, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(caseManagementManager, never()).saveSignedNote(any(), anyInt(), anyString());
+            verify(caseManagementManager, never()).saveNoteLink(any());
         }
 
         @Test
@@ -335,12 +362,15 @@ class FaxNoteManagerUnitTest extends OpenOUnitTestBase {
         }
 
         @Test
-        @DisplayName("should not add the note when any fax couldn't be queued")
-        void shouldNotAddNote_whenAnyFaxFailed() {
-            FaxJob failed = job(2, "B", "2");
-            failed.setStatus(FaxJob.STATUS.ERROR);
+        @DisplayName("should add the note when some faxes were queued and another failed, since the queued ones go out")
+        void shouldAddNote_whenSomeFaxesQueued() {
+            assertThat(FaxNoteManager.isFaxNoteWanted(List.of(job(1, "A", "1"), failed(job(2, "B", "2"))), "addFullNote")).isTrue();
+        }
 
-            assertThat(FaxNoteManager.isFaxNoteWanted(List.of(job(1, "A", "1"), failed), "addFullNote")).isFalse();
+        @Test
+        @DisplayName("should not add the note when every fax failed")
+        void shouldNotAddNote_whenEveryFaxFailed() {
+            assertThat(FaxNoteManager.isFaxNoteWanted(List.of(failed(job(1, "A", "1")), failed(job(2, "B", "2"))), "addFullNote")).isFalse();
         }
 
         @Test
@@ -435,6 +465,28 @@ class FaxNoteManagerUnitTest extends OpenOUnitTestBase {
             when(faxConfigDao.getConfigByNumber(CLINIC_FAX)).thenReturn(null);
 
             assertThat(addFaxNote(false, null, null)).contains("\nFrom: 5550100100\n");
+        }
+
+        @Test
+        @DisplayName("should leave out a copy that failed, from the recipients and the Fax IDs")
+        void shouldLeaveOutFailedCopy_whenCopyFailed() {
+            String text = addFaxNote(List.of(job(317, "Dr. FAKE Neuro", "5550100144"), failed(job(318, "FAKE Clinic", "5550100155")),
+                    job(319, "FAKE Lab", "5550100166")), false, null, null);
+
+            assertThat(text).contains("To: Dr. FAKE Neuro (5550100144)\nCopy to: FAKE Lab (5550100166)\nCover page: No\n")
+                    .contains("Fax IDs: 317, 319\n")
+                    .doesNotContain("5550100155").doesNotContain("318");
+        }
+
+        @Test
+        @DisplayName("should list a queued copy as a copy, with no recipient line, when the recipient's fax failed")
+        void shouldListCopyAsCopy_whenRecipientFailed() {
+            String text = addFaxNote(List.of(failed(job(317, "Dr. FAKE Neuro", "5550100144")), job(318, "FAKE Clinic", "5550100155")),
+                    false, null, null);
+
+            assertThat(text).contains("From: FAKE Clinic Fax (5550100100)\nCopy to: FAKE Clinic (5550100155)\nCover page: No\n")
+                    .contains("Fax ID: 318\n")
+                    .doesNotContain("To: ").doesNotContain("Dr. FAKE Neuro");
         }
 
         @Test

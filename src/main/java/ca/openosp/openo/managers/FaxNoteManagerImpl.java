@@ -88,6 +88,11 @@ public class FaxNoteManagerImpl implements FaxNoteManager {
         if (!securityInfoManager.isAllowedAccessToPatientRecord(loggedInInfo, demographicNo)) {
             throw new SecurityException("missing access to the patient's record");
         }
+        // A fax that couldn't be queued won't go out, so the note leaves it out
+        List<FaxJob> queuedJobs = FaxNoteManager.queued(faxJobs);
+        if (queuedJobs.isEmpty()) {
+            throw new IllegalArgumentException("No fax was queued");
+        }
 
         // Laid out like the Email Note; "Queued", since the fax hasn't been sent yet
         Date queued = new Date();
@@ -100,15 +105,16 @@ public class FaxNoteManagerImpl implements FaxNoteManager {
         sentAttachments(loggedInInfo, transactionType, transactionId, demographicNo).appendAttachedFiles(note, "");
 
         note.append("***Technical Information***\n\n");
-        technicalLine(note, "From", faxAccount(faxJobs.get(0).getFax_line()));
-        for (int i = 0; i < faxJobs.size(); i++) {
-            technicalLine(note, i == 0 ? "To" : "Copy to", faxRecipient(faxJobs.get(i)));
+        technicalLine(note, "From", faxAccount(queuedJobs.get(0).getFax_line()));
+        for (FaxJob faxJob : queuedJobs) {
+            // The window's recipient comes first, then its copies
+            technicalLine(note, faxJob == faxJobs.get(0) ? "To" : "Copy to", faxRecipient(faxJob));
         }
         technicalLine(note, "Cover page", coverPage ? "Yes" : "No");
         technicalLine(note, "Queued", DateUtils.format("hh:mm a", queued, null) + " on " + DateUtils.format("yyyy.MM.dd", queued, null));
         // Each recipient's fax job ID, in the same order, for finding the fax again
-        technicalLine(note, faxJobs.size() == 1 ? "Fax ID" : "Fax IDs",
-                faxJobs.stream().map(faxJob -> String.valueOf(faxJob.getId())).collect(Collectors.joining(", ")));
+        technicalLine(note, queuedJobs.size() == 1 ? "Fax ID" : "Fax IDs",
+                queuedJobs.stream().map(faxJob -> String.valueOf(faxJob.getId())).collect(Collectors.joining(", ")));
 
         if (StringUtils.isNotBlank(internalComment)) {
             note.append("\n***Internal Comment***\n\n").append(internalComment.trim()).append("\n");
@@ -122,8 +128,8 @@ public class FaxNoteManagerImpl implements FaxNoteManager {
         note.append("]");
 
         Long noteId = caseManagementManager.saveSignedNote(loggedInInfo, demographicNo, note.toString());
-        // One link per fax job, the recipient's first; the links make it a Fax Note and let View reopen the fax
-        for (FaxJob faxJob : faxJobs) {
+        // One link per queued fax job, the recipient's first; the links make it a Fax Note and let View reopen the fax
+        for (FaxJob faxJob : queuedJobs) {
             caseManagementManager.saveNoteLink(new CaseManagementNoteLink(CaseManagementNoteLink.FAX, Long.valueOf(faxJob.getId()), noteId));
         }
     }

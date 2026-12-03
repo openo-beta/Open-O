@@ -488,6 +488,12 @@
                     The fax was added to the outgoing queue, but its Fax Note couldn't be added to the patient's chart.
                 </div>
             </c:if>
+            <%-- Some faxes failed, so the Fax Note left them out --%>
+            <c:if test="${ faxNoteListsQueuedOnly }">
+                <div class="alert alert-info" role="alert">
+                    The Fax Note in the patient's chart lists only the faxes added to the outgoing queue.
+                </div>
+            </c:if>
             <input type="button" class="btn btn-danger btn-md pull-right" value="Close" onclick="window.close();"/>
         </c:if>
     </div>
