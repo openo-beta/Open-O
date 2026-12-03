@@ -632,6 +632,13 @@ public class Fax2Action extends ActionSupport {
         this.copyToRecipients = copyToRecipients;
     }
 
+    /**
+     * Gets the chart option the fax window posted, with the email window's values.
+     *
+     * @return String "doNotAddAsNote" to leave the chart alone, "addFullNote" to add the Fax Note, or null when none was
+     *         posted, which also adds it
+     * @since 2026-11-26
+     */
     public String getPatientChartOption() {
         return patientChartOption;
     }
@@ -645,6 +652,12 @@ public class Fax2Action extends ActionSupport {
         this.patientChartOption = patientChartOption;
     }
 
+    /**
+     * Gets the internal comment the fax window adds to its chart note; it isn't faxed.
+     *
+     * @return String the comment, or null or blank when there is none
+     * @since 2026-11-26
+     */
     public String getInternalComment() {
         return internalComment;
     }
