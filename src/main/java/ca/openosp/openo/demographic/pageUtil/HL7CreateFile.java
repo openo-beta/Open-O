@@ -5,16 +5,25 @@ import cds.LaboratoryResultsDocument;
 import cdsDt.DateTimeFullOrPartial;
 import org.apache.logging.log4j.Logger;
 import ca.openosp.openo.commn.model.Demographic;
+import ca.openosp.openo.commn.model.Provider;
+import ca.openosp.openo.commn.model.ProviderLabRoutingModel;
+import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.utility.MiscUtils;
+import ca.openosp.openo.utility.SpringUtils;
 import ca.openosp.openo.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * HL7 message generator for laboratory results integration in OpenO EMR.
@@ -62,9 +71,17 @@ import java.util.List;
  * @see cds.LaboratoryResultsDocument
  * @since 2026-01-24
  */
+/**
+ * The HL7CreateFile class is responsible for generating HL7 formatted messages
+ * based on demographic information and laboratory results data from OMD CDS XML import files. It provides
+ * methods for constructing various HL7 segments such as MSH, PID, OBR, OBX,
+ * and custom segments like ZFR, ZMC, ZMN, and ZRG, which are specific to the
+ * application's requirements.
+ */
 public class HL7CreateFile {
-    private Demographic demographic;
-    String LAB_TYPE = "CML";
+    private final Demographic demographic;
+    private final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
+    private String LAB_TYPE = "CML";
     Integer resultCount = 1;
     private static final Logger logger = MiscUtils.getLogger();
     private static final SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
@@ -74,8 +91,10 @@ public class HL7CreateFile {
     private static final SimpleDateFormat fullDate = new SimpleDateFormat("yyyyMMdd");
     private static final List<String> aliasForPathL7 = new ArrayList<>(
             Arrays.asList("TRANSFHA", "FHAM", "LIFELABS", "EXCELLERIS", "BCB", "VPP-BCC",
-                    "SG", "CDC", "VPP-PHC", "VCH", "PATHL7", "VPP-CDC", "VPP-BCCA", "VPP-VCH")
+                    "SG", "CDC", "VPP-PHC", "VCH", "PATHL7", "VPP-CDC", "VPP-BCCA", "VPP-VCH", "PHC")
     );
+    private Map<String, ProviderLabRoutingModel> providerLabRoutingQueue;
+    private final StringBuilder reviewerComment;
 
 
     /**
@@ -86,6 +105,7 @@ public class HL7CreateFile {
      */
     public HL7CreateFile(Demographic demographic) {
         this.demographic = demographic;
+        this.reviewerComment = new StringBuilder();
     }
 
     /**
@@ -121,25 +141,31 @@ public class HL7CreateFile {
 
         if (labs != null && !labs.isEmpty()) {
             resultCount = labs.size();
-            LaboratoryResultsDocument.LaboratoryResults firstLab = labs.get(0);
 
-            String labType = "";
-            if (StringUtils.filled(firstLab.getLaboratoryName())) {
-                if (firstLab.getLaboratoryName().split("\\^").length > 1) {
-                    labType = StringUtils.noNull(firstLab.getLaboratoryName().split("\\^")[1]);
-                } else {
-                    labType = StringUtils.noNull(firstLab.getLaboratoryName());
-                }
+            // the first lab in the list will contain the correct header information for the remaining
+            // messages in the batch
+            LaboratoryResultsDocument.LaboratoryResults firstLab = labs.get(0);
+            String labType = firstLab.getLaboratoryName();
+
+            // if no lab identifier in the first result, then try the next lab in the list - if there is one.
+            if (!StringUtils.filled(labType) && labs.size() > 1 && labs.get(1) != null) {
+                firstLab = labs.get(1);
+                labType = firstLab.getLaboratoryName();
             }
 
-            if (aliasForPathL7.contains(labType.toUpperCase())) {
-                LAB_TYPE = "PATHL7";
-            } else if (labType.equalsIgnoreCase("MDS")) {
-                LAB_TYPE = "MDS";
-            } else if (labType.equalsIgnoreCase("Gamma") || labType.equalsIgnoreCase("GDML")) {
-                LAB_TYPE = "GDML";
-            } else if (labType.equalsIgnoreCase("ExcellerisON")) {
-                LAB_TYPE = "ExcellerisON";
+            if (labType == null) {
+                labType = "";
+            }
+
+            // the lab name can be "name^type" (our export writes it so): the part after "^" is
+            // tried first, then the part before it; the first part that is a known lab type is used
+            String[] labTypeParts = labType.split("\\^");
+            for (int i = labTypeParts.length - 1; i >= 0; i--) {
+                String knownType = getKnownLabType(labTypeParts[i]);
+                if (knownType != null) {
+                    LAB_TYPE = knownType;
+                    break;
+                }
             }
 
             hl7.append(generateMSH(firstLab)).append("\n");
@@ -168,9 +194,15 @@ public class HL7CreateFile {
             }
 
             hl7.append(generateOBR(firstLab)).append("\n");
+
+            /* extract OBX segments from the entire batch of labs.
+             * also generates the NTE segments (laboratory comments) and the
+             * ProviderLabRoutingModel for routing labs to the provider
+             */
             hl7.append(generateOBX(labs));
 
-            if (LAB_TYPE.equals("PATHL7") || LAB_TYPE.equals("ExcellerisON")) {
+            if (LAB_TYPE.equalsIgnoreCase("PATHL7") || LAB_TYPE.equalsIgnoreCase("ExcellerisON")
+                    || LAB_TYPE.equalsIgnoreCase("default")) {
                 addXMLWrapper(hl7);
             }
         }
@@ -178,6 +210,95 @@ public class HL7CreateFile {
         return hl7.toString();
     }
 
+
+    /**
+     * Maps one part of a lab name to the lab type used to build the HL7 message.
+     *
+     * @param name String one part of the lab name, may be null
+     * @return String PATHL7, MDS, GDML or ExcellerisON, or null when the name is not a known lab type
+     */
+    private String getKnownLabType(String name) {
+        String labType = StringUtils.noNull(name).trim().toUpperCase();
+        if (aliasForPathL7.contains(labType)) {
+            return "PATHL7";
+        } else if (labType.equals("MDS")) {
+            return "MDS";
+        } else if (labType.equalsIgnoreCase("Gamma") || labType.equals("GDML")) {
+            return "GDML";
+        } else if (labType.equalsIgnoreCase("ExcellerisON")) {
+            return "ExcellerisON";
+        } else if (labType.equals("CML")) {
+            return "CML";
+        }
+        return null;
+    }
+
+    /**
+     * Gets the reviewers found in the lab results, ready to be routed once the lab number is known.
+     *
+     * @return Map&lt;String, ProviderLabRoutingModel&gt; the routing rows by provider number, without a lab number
+     */
+    public Map<String, ProviderLabRoutingModel> getProviderLabRoutingQueue() {
+        if (providerLabRoutingQueue == null) {
+            providerLabRoutingQueue = new HashMap<>();
+        }
+        return providerLabRoutingQueue;
+    }
+
+    private void acknowldegeLab(LaboratoryResultsDocument.LaboratoryResults lab) {
+
+        /*
+         * PhysiciansNotes are notes that are added to the lab
+         * when the physician reviews the lab results.
+         * Some notes are added to every single OBX line in an unstructured lab
+         * result.
+         */
+        String annotation = lab.getPhysiciansNotes();
+        if (StringUtils.filled(annotation) && !reviewerComment.toString().contains(annotation)) {
+            reviewerComment.append(" ").append(lab.getPhysiciansNotes());
+        }
+
+        /*
+         * Extract the reviewers from the lab result.
+         * These are the providers that have reviewed and acknowledged the lab result
+         */
+        Set<String> currentReviewer = null;
+        for (LaboratoryResultsDocument.LaboratoryResults.ResultReviewer resultReviewer : lab.getResultReviewerArray()) {
+            if (currentReviewer == null) {
+                currentReviewer = new HashSet<>();
+            }
+
+            Date reviewDate = Util.dateTimeFPtoDate(resultReviewer.getDateTimeResultReviewed(), 0);
+            String reviewerId = resultReviewer.getOHIPPhysicianId();
+            Provider provider = null;
+
+            // an empty OHIP number cannot be looked up (the lookup refuses it)
+            if (StringUtils.filled(reviewerId) && !currentReviewer.contains(reviewerId)) {
+
+                String reviewer = "";
+
+                List<Provider> providerList = providerManager.getProvidersByOHIP(reviewerId);
+
+                // use MRP if no results.
+                if (providerList != null && !providerList.isEmpty()) {
+                    provider = providerList.get(0);
+                }
+
+                if (provider != null) {
+                    reviewer = provider.getProviderNo();
+                }
+
+                currentReviewer.add(reviewerId);
+
+
+                String status = StringUtils.filled(reviewer) ? "A" : "N";
+                reviewer = status.equals("A") ? reviewer : "0";
+
+                // reviewers are created without a lab number as this is not known until the lab is created
+                getProviderLabRoutingQueue().put(reviewer, new ProviderLabRoutingModel(reviewer, null, status, reviewerComment.toString(), reviewDate, "HL7"));
+            }
+        }
+    }
 
     private String generateMSH(LaboratoryResultsDocument.LaboratoryResults lab) {
         String labName = "";
@@ -231,7 +352,7 @@ public class HL7CreateFile {
         DateTimeFullOrPartial collectDate = lab.getCollectionDateTime();
         String requisitionDate = getDateTime(reqDate != null ? reqDate : collectDate);
         String collectionDate = getDateTime(collectDate != null ? collectDate : reqDate);
-        String orderObservation = "";
+        String orderObservation = "1";
 
         if (!LAB_TYPE.equals("GDML")) {
             orderObservation = "1";
@@ -287,7 +408,7 @@ public class HL7CreateFile {
                 }
             }
 
-            obxNo += 1;
+            obxNo++;
             String labTest = lab.getLabTestCode() + "^" + lab.getTestNameReportedByLab() + "^" + lab.getTestName();
 
             if (isFinal(testResultStatus)) {
@@ -296,7 +417,12 @@ public class HL7CreateFile {
 
             String obxSegment = "OBX|" + obxNo + "|" + valueType + "|" + labTest+ "|Imported Test Results|" + result+ "|" +unit+ "|" + referenceRange + "|" + resultNormalAbnormalFlag+ "|||" + testResultStatus + "|||" + collectionDate;
             obx.append(obxSegment).append("\n");
+
+            // also generates the NTE segments (laboratory comments)
             obx.append(generateNTE(lab));
+
+            // creates a list of acknowledging providers on the lab report
+            acknowldegeLab(lab);
         }
 
         return obx.toString();
@@ -454,7 +580,7 @@ public class HL7CreateFile {
             }
 
             // Convert the first few bytes to a string and compare with the PDF signature
-            String header = new String(decodedBytes, 0, pdfSignature.length(), "UTF-8");
+            String header = new String(decodedBytes, 0, pdfSignature.length(), StandardCharsets.UTF_8);
             return pdfSignature.equals(header);
 
         } catch (IllegalArgumentException e) {
@@ -481,5 +607,14 @@ public class HL7CreateFile {
 
         hl7Message.setLength(0); // Clear the original content
         hl7Message.append(xmlBuilder); // Replace it with the XML-wrapped content
+    }
+
+    /**
+     * Gets the lab type worked out from the lab name, which picks the handler that parses the HL7 message.
+     *
+     * @return String the lab type, CML when the lab name is not a known type
+     */
+    public String getLabType() {
+        return LAB_TYPE;
     }
 }
