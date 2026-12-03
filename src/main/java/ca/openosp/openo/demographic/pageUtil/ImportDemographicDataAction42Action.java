@@ -406,51 +406,60 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
          * TODO is it possible that the uploaded file is an batch file of XML files? If so, then a process is needed to
          *  parse the xml batch file into individual XML patient files.
          */
-        if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
-            processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
-        } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
-            // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
-            // the user's zip and the other files in its folder are left alone
-            Path workDirectory = Files.createTempDirectory("cds-import-");
-            try {
-                Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
-                Path rootDirectory = unzipFile(zipCopy);
-                processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId);
-                for (Path validXmlFile : validXmlFileList) {
-                    importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
+        ImportResult importResult = null;
+        try {
+            if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
+                processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+            } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
+                // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
+                // the user's zip and the other files in its folder are left alone
+                Path workDirectory = Files.createTempDirectory("cds-import-");
+                try {
+                    Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
+                    Path rootDirectory = unzipFile(zipCopy);
+                    processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId);
+                    for (Path validXmlFile : validXmlFileList) {
+                        importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
+                    }
+                    validXmlFileList = new ArrayList<>();
+                } finally {
+                    // the unzipped patient files are copied into the EMR by the import, the temporary copy is removed
+                    deleteDirectory(workDirectory);
                 }
-                validXmlFileList = new ArrayList<>();
-            } finally {
-                // the unzipped patient files are copied into the EMR by the import, the temporary copy is removed
-                deleteDirectory(workDirectory);
+            } else if (Files.isDirectory(inputPath)) {
+                processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+            } else if (request != null) {
+                // a web upload that is neither XML nor ZIP has nothing to import; it is reported below
+                logger.warn("Import upload is not an .xml or .zip file");
+            } else {
+                throw new IllegalArgumentException("Input must be an .xml file, .zip file, or directory: " + inputPath);
             }
-        } else if (Files.isDirectory(inputPath)) {
-            processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
-        } else if (request != null) {
-            // a web upload that is neither XML nor ZIP has nothing to import; it is reported below
-            logger.warn("Import upload is not an .xml or .zip file");
-        } else {
-            throw new IllegalArgumentException("Input must be an .xml file, .zip file, or directory: " + inputPath);
-        }
 
-        // use the completed valid xml list to run through the contact imports.
-        for (Path validXmlFile : validXmlFileList) {
-            importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
-        }
+            // use the completed valid xml list to run through the contact imports.
+            for (Path validXmlFile : validXmlFileList) {
+                importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
+            }
+        } catch (Exception e) {
+            // the path can hold a patient's name, so only the error is logged
+            logger.error("Error processing the import input", e);
+            // the person importing must see that the import stopped before the end
+            warnings.add("Error! The import stopped before all files were processed: " + e.getMessage());
+        } finally {
+            // Check if any files were processed before creating import log
+            if (logs.isEmpty()) {
+                warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
+                // Create empty log entry so makeImportLog doesn't crash
+                logs.add(new String[]{"No files processed"});
+            }
 
-        // Check if any files were processed before creating import log
-        if (logs.isEmpty()) {
-            warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
-            // Create empty log entry so makeImportLog doesn't crash
-            logs.add(new String[]{"No files processed"});
+            /*
+             * a new import log gets generated into the log directory.
+             * It gets offered as a download to the end user.
+             */
+            File importLog = makeImportLog(logs, logDirectory);
+            importResult = new ImportResult(warnings, logs, importLog.getPath());
         }
-
-        /*
-         * a new import log gets generated into the log directory.
-         * It gets offered as a download to the end user.
-         */
-        File importLog = makeImportLog(logs, logDirectory);
-        return new ImportResult(warnings, logs, importLog.getPath());
+        return importResult;
     }
 
     /**
@@ -476,7 +485,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      * Search for all XML / CDS / CMS patient files in a given directory and process.
      */
     private void processXmlFilesInDirectory(LoggedInInfo loggedInInfo, Path fileDirectory, ArrayList<String> warnings, ArrayList<String[]> logs,
-                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws IOException {
+                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws Exception {
         try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(fileDirectory)) {
             for (Path stream : directoryStream) {
                 if (Files.isDirectory(stream)) {
@@ -517,10 +526,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     warnings.add("Skipped invalid path type (not a file or directory)");
                 }
             }
-        } catch (Exception e) {
-            logger.error("Error processing XML files in directory", e);
-            throw new RuntimeException(e);
         }
+
     }
 
     /**
@@ -941,11 +948,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         ArrayList<String> err_othe = new ArrayList<String>(); //errors: other categories
         ArrayList<String> err_note = new ArrayList<String>(); //non-errors: notes
         importErrors = new ArrayList<String>();
+        patientName = null;
+        demographicNo = null;
 
         String docDir = oscarProperties.getDocumentDirectory();
         docDir = Util.fixDirName(docDir);
         if (!Util.checkDir(docDir)) {
-            logger.debug("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
+            warnings.add("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
+            logger.error("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
         }
 
         // build patient record and validate
@@ -965,6 +975,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
              * any exception resulting from failure to parse XML file. Return and continue to the next file.
              * This file will be skipped and the next file will be processed.
              */
+            return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
+        }
+
+        /*
+         *  This is an XML file that completely failed schema validation or
+         *  is not a valid OMD CDS document.
+         *  It can be skipped and the next file will be processed.
+         */
+        if (omdCdsDocument == null) {
             return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
         }
 
@@ -4001,7 +4020,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             if (StringUtils.filled(demographicNo)) {
                 title = "Patient " + patientName + " (Demographic no=" + demographicNo + ")";
             }
-            warnings.add(fillUp("---- " + title, '-', 100));
+            warnings.add(fillUp(title, '-', 100));
         }
         warnings.addAll(err_demo);
         warnings.addAll(err_data);
@@ -4687,7 +4706,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
          */
         if (validationHandler.hasMessages()) {
             // the file name can hold the patient's name, so only the counts are logged
-            logger.info(String.format("An import XML file failed schema validation: %d error(s), %d warning(s)",
+            logger.debug(String.format("An import XML file failed schema validation: %d error(s), %d warning(s)",
                     validationHandler.getErrorCount(), validationHandler.getWarningCount()));
             String validationMessage = String.format("XML file %s failed schema validation: %d error(s), %d warning(s)",
                     f.getName(), validationHandler.getErrorCount(), validationHandler.getWarningCount());

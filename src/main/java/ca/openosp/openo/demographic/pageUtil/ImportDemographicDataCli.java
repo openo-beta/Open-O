@@ -155,20 +155,29 @@ public class ImportDemographicDataCli {
         // an empty Struts2 context gives it no request instead of failing outside the web server
         ActionContext.of().bind();
         ImportDemographicDataAction42Action action = new ImportDemographicDataAction42Action();
-        ImportDemographicDataAction42Action.ImportResult result = action.importFromPath(
-                loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays);
+        ImportDemographicDataAction42Action.ImportResult result = null;
+        try {
+            result = action.importFromPath(
+                    loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays);
+        } catch (Exception e) {
+            // the path can hold a patient's name, so only the error is logged
+            logger.error("Input path cannot be resolved", e);
+        } finally {
+            if (result != null) {
+                if (!result.warnings.isEmpty()) {
+                    System.out.println("\n=== WARNINGS ===");
+                    for (String warning : result.warnings) {
+                        System.out.println("  " + warning);
+                    }
+                }
 
-        if (!result.warnings.isEmpty()) {
-            System.out.println("\n=== WARNINGS ===");
-            for (String warning : result.warnings) {
-                System.out.println("  " + warning);
+                logger.info("Import log written to: {}", result.importLogPath);
+                logger.info("Done. {} warning(s).", result.warnings.size());
             }
+            ctx.close();
+            // 0 when the import ran, 1 when it could not start
+            System.exit(result != null ? 0 : 1);
         }
-
-        logger.info("Import log written to: {}", result.importLogPath);
-        logger.info("Done. {} warning(s).", result.warnings.size());
-
-        ctx.close();
     }
 
     /**
