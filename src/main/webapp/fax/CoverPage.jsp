@@ -336,12 +336,13 @@
 											        </button>
 											      </span>
 	                                    </div>
+	                                    <%-- JSON-escaped like a copy added on the page, so a quote in a name still parses --%>
 	                                    <input type="hidden" name="copyToRecipients"
-	                                           value='"name":"<e:forHtmlAttribute value='${ recipient.name }' />","fax":"<e:forHtmlAttribute value='${ recipient.fax }' />"'/>
+	                                           value="<e:forHtmlAttribute value='${ recipient.toCopyToValue() }' />"/>
 
 	                                        <%-- to be removed below --%>
 	                                    <input type="hidden" name="faxRecipients"
-	                                           value='"name":"<e:forHtmlAttribute value='${ recipient.name }' />","fax":"<e:forHtmlAttribute value='${ recipient.fax }' />"'/>
+	                                           value="<e:forHtmlAttribute value='${ recipient.toCopyToValue() }' />"/>
 	                                </div>
 	                            </c:forEach>
                             </c:if>
