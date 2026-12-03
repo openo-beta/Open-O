@@ -579,35 +579,177 @@ public class CMLHandler implements MessageHandler {
     }
 
 
-    protected String formatDateTime(String plain){
-        if (plain == null || plain.trim().isEmpty()) return "";
-        String trimmed = plain.trim();
-        // Acceptable lengths: 8 (yyyyMMdd), 12 (yyyyMMddHHmm), 14 (yyyyMMddHHmmss)
-        if (!(trimmed.matches("\\d{8}") || trimmed.matches("\\d{12}") || trimmed.matches("\\d{14}"))) {
-            // Unexpected format, return empty string or handle as needed
+    /**
+     * Formats an HL7 date-time as an ISO style date (yyyy-MM-dd HH:mm:ss) for display.
+     * HL7 digit dates are padded to a full date-time (a date without time gets 00:01:00, a year or
+     * year-month without day gets the first day); other common layouts (yyyy-MM-dd HH:mm:ss,
+     * yyyy/MM/dd, MM/dd/yyyy, dd-MM-yyyy, with or without time) are also read.
+     *
+     * @param plain String the date text from the HL7 message, may be null
+     * @return String the formatted date, or "" when the date cannot be read
+     */
+    protected static String formatDateTime(String plain) {
+        if (plain == null || plain.trim().isEmpty()) {
             return "";
         }
-        String dateFormat;
-        String stringFormat;
-        switch (trimmed.length()) {
-            case 8:
-                dateFormat = "yyyyMMdd";
-                stringFormat = "yyyy-MM-dd";
-                break;
-            case 12:
-                dateFormat = "yyyyMMddHHmm";
-                stringFormat = "yyyy-MM-dd HH:mm";
-                break;
-            case 14:
-                dateFormat = "yyyyMMddHHmmss";
-                stringFormat = "yyyy-MM-dd HH:mm:ss";
-                break;
-            default:
-                // Should not reach here due to regex check above
-                return "";
+
+        plain = plain.trim();
+
+        try {
+            SimpleDateFormat outputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+            Date parsedDate = null;
+
+            if (plain.matches("\\d{4}-\\d{1,2}-\\d{1,2} \\d{1,2}:\\d{2}:\\d{2}")) {
+                // Format: yyyy-MM-dd HH:mm:ss or yyyy-M-d H:mm:ss
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy-M-d H:mm:ss");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{4}-\\d{1,2}-\\d{1,2} \\d{1,2}:\\d{2}")) {
+                // Format: yyyy-MM-dd HH:mm or yyyy-M-d H:mm
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy-M-d H:mm");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{4}-\\d{1,2}-\\d{1,2}")) {
+                // Format: yyyy-MM-dd or yyyy-M-d
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy-M-d");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:\\d{2}:\\d{2}")) {
+                // Format: yyyy/MM/dd HH:mm:ss or yyyy/M/d H:mm:ss
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy/M/d H:mm:ss");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:\\d{2}")) {
+                // Format: yyyy/MM/dd HH:mm or yyyy/M/d H:mm
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy/M/d H:mm");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:")) {
+                // Format: yyyy/MM/dd HH: (incomplete time - missing minutes)
+                String fixedPlain = plain + "00:00"; // Add missing minutes and seconds
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy/M/d H:mm:ss");
+                parsedDate = inputFormat.parse(fixedPlain);
+
+            } else if (plain.matches("\\d{4}/\\d{1,2}/\\d{1,2}")) {
+                // Format: yyyy/MM/dd or yyyy/M/d
+                SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy/M/d");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}")) {
+                // Format: MM/dd/yyyy HH:mm:ss or M/d/yyyy H:mm:ss
+                SimpleDateFormat inputFormat = new SimpleDateFormat("M/d/yyyy H:mm:ss");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}")) {
+                // Format: MM/dd/yyyy HH:mm or M/d/yyyy H:mm
+                SimpleDateFormat inputFormat = new SimpleDateFormat("M/d/yyyy H:mm");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:")) {
+                // Format: MM/dd/yyyy HH: (incomplete time - missing minutes)
+                String fixedPlain = plain + "00:00"; // Add missing minutes and seconds
+                SimpleDateFormat inputFormat = new SimpleDateFormat("M/d/yyyy H:mm:ss");
+                parsedDate = inputFormat.parse(fixedPlain);
+
+            } else if (plain.matches("\\d{1,2}/\\d{1,2}/\\d{4}")) {
+                // Format: MM/dd/yyyy or M/d/yyyy
+                SimpleDateFormat inputFormat = new SimpleDateFormat("M/d/yyyy");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}")) {
+                // Format: dd-MM-yyyy HH:mm:ss or d-M-yyyy H:mm:ss
+                SimpleDateFormat inputFormat = new SimpleDateFormat("d-M-yyyy H:mm:ss");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:\\d{2}")) {
+                // Format: dd-MM-yyyy HH:mm or d-M-yyyy H:mm
+                SimpleDateFormat inputFormat = new SimpleDateFormat("d-M-yyyy H:mm");
+                parsedDate = inputFormat.parse(plain);
+
+            } else if (plain.matches("\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:")) {
+                // Format: dd-MM-yyyy HH: (incomplete time - missing minutes)
+                String fixedPlain = plain + "00:00"; // Add missing minutes and seconds
+                SimpleDateFormat inputFormat = new SimpleDateFormat("d-M-yyyy H:mm:ss");
+                parsedDate = inputFormat.parse(fixedPlain);
+
+            } else if (plain.matches("\\d{1,2}-\\d{1,2}-\\d{4}")) {
+                // Format: dd-MM-yyyy or d-M-yyyy
+                SimpleDateFormat inputFormat = new SimpleDateFormat("d-M-yyyy");
+                parsedDate = inputFormat.parse(plain);
+
+            } else {
+                // Try to handle partial yyyyMMdd formats by padding
+                if (plain.matches("\\d+")) {
+                    String paddedPlain = plain;
+
+                    // Pad to minimum 8 digits for date
+                    while (paddedPlain.length() < 8) {
+                        paddedPlain += "0";
+                    }
+
+                    // a year or year-month without day: use the first month and day, not 00
+                    if (paddedPlain.startsWith("00", 4)) {
+                        paddedPlain = paddedPlain.substring(0, 4) + "01" + paddedPlain.substring(6);
+                    }
+                    if (paddedPlain.startsWith("00", 6)) {
+                        paddedPlain = paddedPlain.substring(0, 6) + "01" + paddedPlain.substring(8);
+                    }
+
+                    // If less than 14 digits, pad to include time
+                    if (paddedPlain.length() < 14) {
+                        paddedPlain += "000100"; // Add default time 00:01:00
+                        paddedPlain = paddedPlain.substring(0, 14); // Ensure exactly 14 digits
+                    }
+
+                    SimpleDateFormat inputFormat = new SimpleDateFormat("yyyyMMddHHmmss");
+                    parsedDate = inputFormat.parse(paddedPlain);
+                }
+            }
+
+            if (parsedDate != null) {
+                return outputFormat.format(parsedDate);
+            }
+
+        } catch (ParseException e) {
+            // the value can be a date of birth, so it is not logged
+            MiscUtils.getLogger().error("Error while parsing a lab date time");
+
+            // Try one more fallback: if it looks like an incomplete time format, try to fix it
+            try {
+                if (plain.matches(".*\\d{1,2}:$")) {
+                    String fixedPlain = plain + "00:00";
+                    return formatDateTime(fixedPlain); // Recursive call with fixed string
+                }
+            } catch (Exception ignored) {
+                // If recursive call also fails, continue to return empty string
+            }
         }
-        Date date = UtilDateUtilities.StringToDate(trimmed, dateFormat);
-        return UtilDateUtilities.DateToString(date, stringFormat);
+
+        // If all parsing attempts fail, return empty string for consistency
+        return "";
+    }
+
+    /**
+     * Formats an HL7 date (yyyyMMdd) as yyyy-MM-dd.
+     *
+     * @param plain String the HL7 date, may be null
+     * @return String the formatted date, or the text unchanged when it is not an HL7 date
+     */
+    protected static String formatDate(String plain) {
+        if (plain == null) {
+            plain = "";
+        }
+        SimpleDateFormat stringToDate = new SimpleDateFormat("yyyyMMdd");
+        SimpleDateFormat dateToString = new SimpleDateFormat("yyyy-MM-dd");
+
+        try {
+            Date date = stringToDate.parse(plain);
+            plain = dateToString.format(date);
+        } catch (ParseException e) {
+            // the value can be a date of birth, so it is not logged
+            MiscUtils.getLogger().error("error while parsing a lab date");
+        }
+        return plain;
     }
 
     protected String getString(String retrieve){
