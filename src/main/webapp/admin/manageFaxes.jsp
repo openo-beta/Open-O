@@ -65,6 +65,8 @@
 
     <script type="text/javascript">
 
+        // The filters a Fax ID search ignores
+        var FAX_ID_IGNORED_FILTERS = "#dateBegin, #dateEnd, #autocompletedemo, #demographic_no, select[name=oscarUser], select[name=team], select[name=status]";
 
         $(document).ready(function () {
             $(document).tooltip();
@@ -105,16 +107,17 @@
                 return false;
             });
 
-            // A Fax ID search ignores the dates, so they're turned off while one is typed: a disabled box isn't
-            // checked against its required and date-format rules, or sent. The hover tip says why; it's removed,
-            // not blanked, afterwards, since an empty title hides the browser's "Please fill out this field" tip.
+            // A Fax ID search ignores the dates and the other filters, so they're turned off while one is typed: a
+            // disabled control isn't checked against its rules (the dates are required) or sent, and doesn't look
+            // applied. The hover tip says why; it's removed, not blanked, afterwards, since an empty title hides the
+            // browser's "Please fill out this field" tip.
             $("#faxId").on("input", function () {
                 var byFaxId = $.trim($(this).val()) !== "";
-                var dates = $("#dateBegin, #dateEnd").prop("disabled", byFaxId);
+                var filters = $(FAX_ID_IGNORED_FILTERS).prop("disabled", byFaxId);
                 if (byFaxId) {
-                    dates.attr("title", "Date filtering disabled when searching by Fax ID");
+                    filters.attr("title", "Filters disabled when searching by Fax ID");
                 } else {
-                    dates.removeAttr("title");
+                    filters.removeAttr("title");
                 }
             });
         });
@@ -277,7 +280,7 @@
         function resetForm() {
             $("#demographic_no").val("");
             $("#reportForm").trigger("reset");
-            $("#dateBegin, #dateEnd").prop("disabled", false).removeAttr("title");
+            $(FAX_ID_IGNORED_FILTERS).prop("disabled", false).removeAttr("title");
             $("#results").empty();
             return false;
         }
@@ -383,7 +386,7 @@
 
             <div class="row">
                 <div class="span3">
-                    <input class="span2" type="text" inputmode="numeric" pattern="^\s*\d{1,9}\s*$" placeholder="Fax ID"
+                    <input class="span2" type="text" inputmode="numeric" pattern="^\s*\d{0,9}\s*$" placeholder="Fax ID"
                            id="faxId" name="faxId"/>
                 </div>
             </div>
