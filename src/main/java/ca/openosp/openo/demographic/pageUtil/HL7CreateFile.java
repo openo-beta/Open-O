@@ -13,7 +13,6 @@ import ca.openosp.openo.utility.SpringUtils;
 import ca.openosp.openo.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
-import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -313,7 +312,7 @@ public class HL7CreateFile {
         }
         String labNameType = LAB_TYPE + "|" + labName;
         DateTimeFullOrPartial labDateString = lab.getLabRequisitionDateTime() != null ? lab.getLabRequisitionDateTime() : lab.getCollectionDateTime();
-        String requisitionDate = getDateTime(labDateString);
+        String requisitionDate = toHl7DateTime(labDateString);
         String version = "2.3";
         if (LAB_TYPE.equals("MDS")) {
             labNameType = labName + "|" + LAB_TYPE;
@@ -339,7 +338,7 @@ public class HL7CreateFile {
                 StringBuilder nteSegment = new StringBuilder();
                 for (int n = 0; n < noteParts.length; n++) {
                     int noteNum = (n + 1);
-                    nteSegment.append("NTE|" + noteNum + "|L|" + noteParts[n]).append("\n");
+                    nteSegment.append("NTE|").append(noteNum).append("|L|").append(noteParts[n]).append("\n");
                 }
 
                 nte.append(nteSegment.toString());
@@ -352,8 +351,8 @@ public class HL7CreateFile {
     private String generateOBR(LaboratoryResultsDocument.LaboratoryResults lab) {
         DateTimeFullOrPartial reqDate = lab.getLabRequisitionDateTime();
         DateTimeFullOrPartial collectDate = lab.getCollectionDateTime();
-        String requisitionDate = getDateTime(reqDate != null ? reqDate : collectDate);
-        String collectionDate = getDateTime(collectDate != null ? collectDate : reqDate);
+        String requisitionDate = toHl7DateTime(reqDate != null ? reqDate : collectDate);
+        String collectionDate = toHl7DateTime(collectDate != null ? collectDate : reqDate);
         String orderObservation = "1";
 
         if (!LAB_TYPE.equals("GDML")) {
@@ -390,7 +389,7 @@ public class HL7CreateFile {
 
                 unit = StringUtils.noNull(lab.getResult().getUnitOfMeasure());
             }
-            String collectionDate = getDateTime(lab.getCollectionDateTime());
+            String collectionDate = toHl7DateTime(lab.getCollectionDateTime());
             String referenceRange = "";
             String resultNormalAbnormalFlag = "";
             String testResultStatus = StringUtils.noNull(lab.getTestResultStatus());
@@ -431,7 +430,7 @@ public class HL7CreateFile {
     }
 
     private String generateORC(LaboratoryResultsDocument.LaboratoryResults lab) {
-        String collectionDate = getDateTime(lab.getCollectionDateTime());
+        String collectionDate = toHl7DateTime(lab.getCollectionDateTime());
         String testResultStatus = StringUtils.noNull(lab.getTestResultStatus());
         if (isFinal(testResultStatus)) {
             testResultStatus = "F";
@@ -478,7 +477,8 @@ public class HL7CreateFile {
                 StringBuilder zmcSegment = new StringBuilder();
                 for (int n = 0; n < noteParts.length; n++) {
                     int noteNum = (n + 1);
-                    zmcSegment.append("ZMC|" + zmcNo + "." + (n + 1) + "|" + lab.getLabTestCode() + "||" + noteParts.length + "|Y|" + noteParts[n]).append("\n");
+                    zmcSegment.append("ZMC|").append(zmcNo).append(".").append(n + 1).append("|").append(lab.getLabTestCode())
+                            .append("||").append(noteParts.length).append("|Y|").append(noteParts[n]).append("\n");
                 }
 
                 zmc.append(zmcSegment.toString());
@@ -529,34 +529,46 @@ public class HL7CreateFile {
     }
 
     /**
-     * Attempts to parse a Date object from the provided DateTimeFullOrPartial
+     * Writes a CDS date-time as an HL7 date-time (yyyyMMddHHmmss), keeping the time of day.
+     * Dates that cannot be read are left empty instead of being replaced with the current date.
      *
-     * @param dateObj The provided DateTimeFullOrPartial object
-     * @return A parsed date string of the DateTimeFullOrPartial or if not parsable it takes the current Date()
+     * @param dateObj DateTimeFullOrPartial the CDS date-time, may be null
+     * @return String the HL7 date-time, or "" when there is no readable date
      */
-    private String getDateTime(DateTimeFullOrPartial dateObj) {
-        Date date = null;
-        if (dateObj != null) {
-            SimpleDateFormat[] formats = {inputFormat, xmlTimezoneOffSetDateTime, inputDateOnlyFormat};
-            for (SimpleDateFormat format : formats) {
-                try {
-                    if (dateObj.isSetFullDate()) {
-                        date = format.parse(dateObj.getFullDate().toString() + " 00:00:00");
-                    } else if (dateObj.isSetFullDateTime()) {
-                        date = format.parse(dateObj.getFullDateTime().toString());
-                    }
-                } catch (ParseException e) { /* Do nothing */ }
-                if (date != null) {
-                    break;
-                }
-            }
-        }
-        if (date == null) {
-            date = new Date();
-        }
-
-        return fullDateTime.format(date);
+    private String toHl7DateTime(DateTimeFullOrPartial dateObj) {
+        Date date = Util.dateTimeFPtoDate(dateObj, 0);
+        return date == null ? "" : fullDateTime.format(date);
     }
+
+//    /**
+//     * Attempts to parse a Date object from the provided DateTimeFullOrPartial
+//     *
+//     * @param dateObj The provided DateTimeFullOrPartial object
+//     * @return A parsed date string of the DateTimeFullOrPartial or if not parsable it takes the current Date()
+//     */
+//    private String getDateTime(DateTimeFullOrPartial dateObj) {
+//        Date date = null;
+//        if (dateObj != null) {
+//            SimpleDateFormat[] formats = {inputFormat, xmlTimezoneOffSetDateTime, inputDateOnlyFormat};
+//            for (SimpleDateFormat format : formats) {
+//                try {
+//                    if (dateObj.isSetFullDate()) {
+//                        date = format.parse(dateObj.getFullDate().toString() + " 00:00:00");
+//                    } else if (dateObj.isSetFullDateTime()) {
+//                        date = format.parse(dateObj.getFullDateTime().toString());
+//                    }
+//                } catch (ParseException e) { /* Do nothing */ }
+//                if (date != null) {
+//                    break;
+//                }
+//            }
+//        }
+//        if (date == null) {
+//            date = new Date();
+//        }
+//
+//        return fullDateTime.format(date);
+//    }
 
     private boolean isFinal(String testResultStatus) {
         testResultStatus = StringUtils.noNull(testResultStatus);
