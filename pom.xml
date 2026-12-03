@@ -1762,6 +1762,7 @@
                                 <include>**/form/pdfservlet/**/*Test.java</include>
                                 <include>**/encounter/oscarConsultationRequest/**/*UnitTest.java</include>
                                 <include>**/casemgmt/**/*UnitTest.java</include>
+                                <include>**/fax/**/*UnitTest.java</include>
                             </includes>
                             <excludes>
                                 <!-- Exclude archive tests from modern test run -->
