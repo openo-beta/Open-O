@@ -95,4 +95,10 @@ public class OLISHL7Handler implements MessageHandler {
         ca.openosp.openo.lab.ca.all.parsers.OLISHL7Handler h = (ca.openosp.openo.lab.ca.all.parsers.OLISHL7Handler) Factory.getHandler("OLIS_HL7", msg);
         return h.getLastUpdateInOLISUnformated();
     }
+
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }
