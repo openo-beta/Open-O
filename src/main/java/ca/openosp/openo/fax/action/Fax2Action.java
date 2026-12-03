@@ -263,7 +263,11 @@ public class Fax2Action extends ActionSupport {
         }
 
         if (FaxNoteManager.isFaxNoteWanted(faxJobList, patientChartOption)) {
-            addFaxNote(loggedInInfo, transactionType, faxJobList);
+            boolean charted = addFaxNote(loggedInInfo, transactionType, faxJobList);
+            // The note leaves out the faxes that failed, so the result page says it lists only the queued ones
+            if (charted && !success) {
+                request.setAttribute("faxNoteListsQueuedOnly", true);
+            }
         }
 
         request.setAttribute("faxSuccessful", success);
@@ -272,14 +276,17 @@ public class Fax2Action extends ActionSupport {
         return "preview";
     }
 
-    // The fax is already queued, so a failed chart note must not look like a failed fax; the result page warns of it
-    private void addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, List<FaxJob> faxJobList) {
+    // The fax is already queued, so a failed chart note must not look like a failed fax; the result page warns of it.
+    // Returns whether the note was added.
+    private boolean addFaxNote(LoggedInInfo loggedInInfo, TransactionType transactionType, List<FaxJob> faxJobList) {
         try {
             faxNoteManager.addFaxNote(loggedInInfo, transactionType, transactionId, demographicNo, faxJobList,
                     Boolean.parseBoolean(coverpage), comments, internalComment);
+            return true;
         } catch (RuntimeException e) {
             logger.error(transactionType + " " + transactionId + " was queued for faxing, but adding its chart note failed", e);
             request.setAttribute("faxNoteFailed", true);
+            return false;
         }
     }
 

@@ -50,7 +50,8 @@ import static org.mockito.Mockito.when;
  * <p>Once the fax is queued, a Fax Note is charted unless staff chose "Do not add to patient chart". The fax is
  * already in the outgoing queue by then, so a failed chart note never makes the fax look failed, which could lead
  * staff to send it again. Instead the result page gets a separate {@code faxNoteFailed} flag and warns that the
- * note wasn't charted.</p>
+ * note wasn't charted. When some faxes were queued and others failed, the note records only the queued ones, and
+ * the result page gets a {@code faxNoteListsQueuedOnly} flag to say so.</p>
  *
  * @since 2026-12-02
  */
@@ -126,6 +127,14 @@ class Fax2ActionQueueUnitTest extends OpenOUnitTestBase {
         return action;
     }
 
+    // A copy whose fax couldn't be queued, for example when its cover page couldn't be added
+    private static FaxJob failedCopy() {
+        FaxJob faxJob = new FaxJob();
+        faxJob.setId(342);
+        faxJob.setStatus(FaxJob.STATUS.ERROR);
+        return faxJob;
+    }
+
     private Fax2Action documentFax(String patientChartOption) {
         return fax(TransactionType.DOCUMENT, DOCUMENT_NO, patientChartOption);
     }
@@ -182,8 +191,48 @@ class Fax2ActionQueueUnitTest extends OpenOUnitTestBase {
             assertThat(result).isEqualTo("preview");
             assertThat(request.getAttribute("faxSuccessful")).isEqualTo(true);
             assertThat(request.getAttribute("faxNoteFailed")).isNull();
+            assertThat(request.getAttribute("faxNoteListsQueuedOnly")).isNull();
             verify(faxNoteManager).addFaxNote(loggedInInfo, TransactionType.DOCUMENT, DOCUMENT_NO, DEMOGRAPHIC_NO, faxJobs,
                     false, null, "FAKE internal comment");
+        }
+
+        @Test
+        @DisplayName("should chart the Fax Note and say it lists only the queued faxes when a copy failed")
+        void shouldSayNoteListsQueuedOnly_whenCopyFailed() {
+            List<FaxJob> someFailed = List.of(faxJobs.get(0), failedCopy());
+            when(faxManager.createAndSaveFaxJob(eq(loggedInInfo), any())).thenReturn(someFailed);
+
+            documentFax(EmailLog.ChartDisplayOption.WITH_FULL_NOTE.getValue()).execute();
+
+            assertThat(request.getAttribute("faxSuccessful")).isEqualTo(false);
+            assertThat(request.getAttribute("faxNoteListsQueuedOnly")).isEqualTo(true);
+            verify(faxNoteManager).addFaxNote(loggedInInfo, TransactionType.DOCUMENT, DOCUMENT_NO, DEMOGRAPHIC_NO, someFailed,
+                    false, null, "FAKE internal comment");
+        }
+
+        @Test
+        @DisplayName("should warn only that the note wasn't charted when a copy failed and the Fax Note fails")
+        void shouldOnlyWarnNoteFailed_whenCopyFailedAndFaxNoteFails() {
+            when(faxManager.createAndSaveFaxJob(eq(loggedInInfo), any())).thenReturn(List.of(faxJobs.get(0), failedCopy()));
+            doThrow(new IllegalStateException("FAKE database error")).when(faxNoteManager)
+                    .addFaxNote(any(), any(), anyInt(), anyInt(), any(), anyBoolean(), any(), any());
+
+            documentFax(EmailLog.ChartDisplayOption.WITH_FULL_NOTE.getValue()).execute();
+
+            assertThat(request.getAttribute("faxNoteFailed")).isEqualTo(true);
+            assertThat(request.getAttribute("faxNoteListsQueuedOnly")).isNull();
+        }
+
+        @Test
+        @DisplayName("should chart nothing when every fax failed")
+        void shouldChartNothing_whenEveryFaxFailed() {
+            when(faxManager.createAndSaveFaxJob(eq(loggedInInfo), any())).thenReturn(List.of(failedCopy()));
+
+            documentFax(EmailLog.ChartDisplayOption.WITH_FULL_NOTE.getValue()).execute();
+
+            assertThat(request.getAttribute("faxSuccessful")).isEqualTo(false);
+            assertThat(request.getAttribute("faxNoteListsQueuedOnly")).isNull();
+            verify(faxNoteManager, never()).addFaxNote(any(), any(), anyInt(), anyInt(), any(), anyBoolean(), any(), any());
         }
 
         @Test
