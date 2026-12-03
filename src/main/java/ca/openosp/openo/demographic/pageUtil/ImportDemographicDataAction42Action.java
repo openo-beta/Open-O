@@ -4923,7 +4923,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 //                    }
                 }
             } catch (Exception e) {
-                logger.error("error", e);
+                logger.error("Error processing lab data", e);
                 importErrors.add("Error processing lab data: " + e.getMessage());
             }
 //            finally {
