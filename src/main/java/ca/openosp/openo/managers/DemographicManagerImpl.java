@@ -490,7 +490,7 @@ public class DemographicManagerImpl implements DemographicManager {
         try {
             demographic.getBirthDay();
         } catch (Exception e) {
-            throw new IllegalArgumentException("Birth date was specified for " + demographic.getFullName() + ": "
+            throw new IllegalArgumentException("No birth date was specified for " + demographic.getFullName() + ": "
                     + demographic.getBirthDayAsString());
         }
 
@@ -873,6 +873,54 @@ public class DemographicManagerImpl implements DemographicManager {
         LogAction.addLogSynchronous(loggedInInfo, "DemographicManager.getDemographicWithLastFirstDOB", "");
 
         return (results);
+    }
+
+    /**
+     * Determine if a demographic record exists for the given health number and date of
+     * birth. Built for speed in bulk duplicate checks (imports, HL7 and lab matching):
+     * a single indexed query selects the demographic number only - no entity, no
+     * extensions, no audit write.
+     *
+     * Merged records are ignored, and an ambiguous health number plus date of birth
+     * (more than one match) returns null rather than an arbitrary record.
+     *
+     * @param loggedInInfo LoggedInInfo the logged in user
+     * @param hin          String health number; blank is treated as no match
+     * @param yearOfBirth  String 4 digit year
+     * @param monthOfBirth String month; a single digit is zero padded here
+     * @param dateOfBirth  String day of month; a single digit is zero padded here
+     * @return Integer the single matching demographic number, otherwise null
+     * @throws SecurityException when the user is not logged in or lacks the read privilege
+     */
+    @Override
+    public Integer getDemographicNoByHinAndBirthDate(LoggedInInfo loggedInInfo, String hin, String yearOfBirth,
+                                                     String monthOfBirth, String dateOfBirth) {
+
+        if (loggedInInfo == null) {
+            throw (new SecurityException("user not logged in?"));
+        }
+        checkPrivilege(loggedInInfo, SecurityInfoManager.READ);
+
+        String healthNumber = hin == null ? "" : hin.trim();
+        String year = yearOfBirth == null ? "" : yearOfBirth.trim();
+        String month = padBirthDatePart(monthOfBirth);
+        String day = padBirthDatePart(dateOfBirth);
+
+        // all four are required: a missing parameter cannot identify a unique record,
+        // and a blank health number would match every record without one.
+        if (healthNumber.isEmpty() || year.isEmpty() || month.isEmpty() || day.isEmpty()) {
+            return null;
+        }
+
+        return demographicDao.getUniqueDemographicNoByHinAndBirthDate(healthNumber, year, month, day);
+    }
+
+    /**
+     * Month and day of birth are stored as zero padded 2 character columns.
+     */
+    private static String padBirthDatePart(String birthDatePart) {
+        String part = birthDatePart == null ? "" : birthDatePart.trim();
+        return part.length() == 1 ? "0" + part : part;
     }
 
     @Override
