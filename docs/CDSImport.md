@@ -71,6 +71,7 @@ java \
 | `--program <id>` | No | Program ID to associate with imported patients. Default: `0` |
 | `--timeshift <days>` | No | Shift all appointment/note dates forward by N days. Default: `0` |
 | `--no-match-providers` | No | Flag. Disables matching imported providers by name to existing providers |
+| `--no-progress` | No | Flag. Does not report progress while importing |
 | `--help` | No | Print usage and exit |
 
 ## Input Path Formats
@@ -135,9 +136,13 @@ On success, the CLI prints the input path and the log paths:
 ```
 Importing /data/exports/avaros_export
 ... INFO  ... Importing (provider=999 program=12 timeshift=30 matchProviders=true)
+Importing patients [###############---------------] 1/2  50%  00:04  ~00:04 left
+... INFO  ... Import finished in 00:09.
 ... INFO  ... Import log written to: /var/lib/OscarDocument/CDS5_Import_Event_2024-02-03.10.15.00.log
 ... INFO  ... Done. 4 warning(s) written to: /var/lib/OscarDocument/CDS5_Import_Event_2024-02-03.10.15.00.warnings.log
 ```
+
+Progress shows counts only, never file names. On a terminal a bar is redrawn on stderr for each phase (extracting a ZIP, importing patients, linking contacts). When the output is not a terminal (nohup, CI, redirected output), a log line is written at every 10% instead. `--no-progress` turns both off.
 
 Import warnings (non-fatal issues like unmatched providers or missing fields) name patients, so they are not printed. They are written to `<import log name>.warnings.log` beside the import log, readable only by the user who ran the import. If that name is already taken, a numbered name such as `<import log name>-1.warnings.log` is used; an existing file is never overwritten.
 

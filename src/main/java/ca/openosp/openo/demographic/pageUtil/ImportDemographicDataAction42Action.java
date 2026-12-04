@@ -294,7 +294,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         // the web upload runs through the same import as the command line; the import log is saved to the
         // servlet context temp directory (safeDir) so ImportLogDownload2Action can find it
         ImportResult importResult = importFromPath(loggedInInfo, directory, admProviderNo, programId, matchProviderNames,
-                this.getTimeshiftInDays(), request, students, courseId, safeDir.getCanonicalPath());
+                this.getTimeshiftInDays(), request, students, courseId, safeDir.getCanonicalPath(), ImportProgressListener.NONE);
         ArrayList<String> warnings = new ArrayList<>(importResult.getWarnings());
 
         //channel warnings and importlog to browser
@@ -315,6 +315,28 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         } catch (IOException | JSONException e) {
             logger.error("An error occurred while writing JSON response to the output stream", e);
         }
+    }
+
+    /**
+     * Receives progress from importFromPath. Callbacks carry counts only, never file names:
+     * CDS export files and folders are commonly named after the patient.
+     */
+    public interface ImportProgressListener {
+
+        /** The stages of an import, in the order they run. */
+        enum Phase { EXTRACTING, PATIENTS, CONTACTS }
+
+        /** A listener that ignores the progress. */
+        ImportProgressListener NONE = (phase, completed, total) -> { };
+
+        /**
+         * Called when a phase starts and after each item in it finishes.
+         *
+         * @param phase Phase the stage of the import
+         * @param completed int items finished so far in this phase
+         * @param total int items in this phase, or -1 when not known in advance
+         */
+        void onProgress(Phase phase, int completed, int total);
     }
 
     /**
@@ -358,10 +380,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
             String providerNo, String programId, boolean matchProviderNames,
             int timeshiftInDays) throws Exception {
+        return importFromPath(loggedInInfo, inputPath, providerNo, programId, matchProviderNames,
+                timeshiftInDays, ImportProgressListener.NONE);
+    }
+
+    /**
+     * As {@link #importFromPath(LoggedInInfo, Path, String, String, boolean, int)}, reporting
+     * progress to the given listener as each patient file and contact pass completes.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param inputPath Path an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo String the provider number performing the import
+     * @param programId String the program ID to associate; "0" for the default
+     * @param matchProviderNames boolean whether to match providers by name during import
+     * @param timeshiftInDays int shift appointment and note dates by this many days (0 = no shift)
+     * @param progressListener ImportProgressListener receives the progress; null for none
+     * @return ImportResult the warnings, per-patient results and import log path
+     * @throws Exception when a file cannot be read or imported
+     */
+    public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays, ImportProgressListener progressListener) throws Exception {
         // the command line has no web request and no course; its import log goes to BASE_DOCUMENT_DIR
         return importFromPath(loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays,
                 null, new ArrayList<>(), 0,
-                Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString());
+                Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString(),
+                progressListener);
     }
 
     /**
@@ -378,14 +422,16 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      * @param students List<Provider> the course students each patient is also imported for; empty for none
      * @param courseId int the course the students belong to; 0 for none
      * @param logDirectory String the directory the import log is written to
+     * @param progressListener ImportProgressListener receives the progress; null for none
      * @return ImportResult the warnings, per-patient results and import log path
      * @throws Exception when a file cannot be read or imported
      */
     ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
             String providerNo, String programId, boolean matchProviderNames,
             int timeshiftInDays, HttpServletRequest request, List<Provider> students, int courseId,
-            String logDirectory) throws Exception {
+            String logDirectory, ImportProgressListener progressListener) throws Exception {
 
+        ImportProgressListener listener = progressListener != null ? progressListener : ImportProgressListener.NONE;
         this.admProviderNo = providerNo;
         this.matchProviderNames = matchProviderNames;
         this.programId = programId;
@@ -411,28 +457,31 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
          *  parse the xml batch file into individual XML patient files.
          */
         ImportResult importResult = null;
+        boolean contactsImported = false;
         try {
             if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
                 currentDirectory = inputPath.toAbsolutePath().getParent().toString();
+                listener.onProgress(ImportProgressListener.Phase.PATIENTS, 0, 1);
                 processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+                listener.onProgress(ImportProgressListener.Phase.PATIENTS, 1, 1);
             } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
                 // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
                 // the user's zip and the other files in its folder are left alone
                 Path workDirectory = Files.createTempDirectory("cds-import-");
                 try {
                     Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
+                    listener.onProgress(ImportProgressListener.Phase.EXTRACTING, 0, -1);
                     Path rootDirectory = unzipFile(zipCopy);
-                    processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId);
-                    for (Path validXmlFile : validXmlFileList) {
-                        importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
-                    }
-                    validXmlFileList = new ArrayList<>();
+                    processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId, listener);
+                    // the contacts are read from the unzipped files, so they are linked before the folder is removed
+                    importAllContacts(loggedInInfo, warnings, request, timeshiftInDays, students, courseId, listener);
+                    contactsImported = true;
                 } finally {
                     // the unzipped patient files are copied into the EMR by the import, the temporary copy is removed
                     deleteDirectory(workDirectory);
                 }
             } else if (Files.isDirectory(inputPath)) {
-                processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+                processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId, listener);
             } else if (request != null) {
                 // a web upload that is neither XML nor ZIP has nothing to import; it is reported below
                 logger.warn("Import upload is not an .xml or .zip file");
@@ -441,8 +490,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             }
 
             // use the completed valid xml list to run through the contact imports.
-            for (Path validXmlFile : validXmlFileList) {
-                importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
+            if (!contactsImported) {
+                importAllContacts(loggedInInfo, warnings, request, timeshiftInDays, students, courseId, listener);
             }
         } catch (Exception e) {
             // the error message can hold the path, and the path a patient's name, so only the error type is logged
@@ -468,6 +517,29 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
     /**
+     * Links the contacts of every patient file imported so far, reporting progress per file.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param warnings ArrayList&lt;String&gt; collects the warnings for the result page
+     * @param request HttpServletRequest the web request, or null from the command line
+     * @param timeshiftInDays int shift dates by this many days (0 = no shift)
+     * @param students List&lt;Provider&gt; the course students; empty for none
+     * @param courseId int the course the students belong to; 0 for none
+     * @param listener ImportProgressListener receives the progress
+     * @throws Exception when a contact cannot be imported
+     */
+    private void importAllContacts(LoggedInInfo loggedInInfo, ArrayList<String> warnings, HttpServletRequest request,
+                                   int timeshiftInDays, List<Provider> students, int courseId,
+                                   ImportProgressListener listener) throws Exception {
+        int contactTotal = validXmlFileList.size();
+        listener.onProgress(ImportProgressListener.Phase.CONTACTS, 0, contactTotal);
+        for (int i = 0; i < contactTotal; i++) {
+            importContacts(loggedInInfo, validXmlFileList.get(i).toString(), warnings, request, timeshiftInDays, students, courseId);
+            listener.onProgress(ImportProgressListener.Phase.CONTACTS, i + 1, contactTotal);
+        }
+    }
+
+    /**
      * Deletes a folder and everything in it. A file that cannot be deleted is logged by name only.
      *
      * @param directory Path the folder to delete
@@ -488,25 +560,31 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     /**
      * Search for all XML / CDS / CMS patient files in a given directory and process.
+     *
+     * The files are collected before any are imported so the total is known up front for
+     * progress reporting.
      */
     private void processXmlFilesInDirectory(LoggedInInfo loggedInInfo, Path fileDirectory, ArrayList<String> warnings, ArrayList<String[]> logs,
-                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws Exception {
+                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId,
+                                            ImportProgressListener listener) throws Exception {
 
         // current parent directory could also contain attachments found in the same directory
         currentDirectory = fileDirectory.toString();
 
+        List<PendingXmlFile> pendingFiles = new ArrayList<>();
         try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(fileDirectory)) {
             for (Path stream : directoryStream) {
                 if (Files.isDirectory(stream)) {
-                    // set the current directory globally. Other methods use it to retrieve relative files.
-                    currentDirectory = stream.toAbsolutePath().toString();
+                    // Other methods use currentDirectory to retrieve relative files, so remember which
+                    // directory was in effect for each file and restore it when that file is imported.
+                    String attachmentDirectory = stream.toAbsolutePath().toString();
 
                     /* check for an XML file that matches the folder name (standard). It's best for performance
                      * to avoid hunting through the folders when not needed.
                      */
-                    Path xmlFile = Paths.get(currentDirectory, stream.toFile().getName() + ".xml");
+                    Path xmlFile = Paths.get(attachmentDirectory, stream.toFile().getName() + ".xml");
                     if (Files.exists(xmlFile)) {
-                        processXmlFile(loggedInInfo, xmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+                        pendingFiles.add(new PendingXmlFile(xmlFile, attachmentDirectory));
                     }
 
                     /*
@@ -516,16 +594,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         List<Path> possibleXmlFileList = searchFileByExtension(stream, warnings);
                         for (Path possibleXmlFile : possibleXmlFileList) {
                             if (Files.exists(possibleXmlFile)) {
-                                processXmlFile(loggedInInfo, possibleXmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+                                pendingFiles.add(new PendingXmlFile(possibleXmlFile, attachmentDirectory));
                             }
                         }
                     }
                 } else if (Files.isRegularFile(stream)) {
                     String filePath = stream.toString();
                     if (filePath.toLowerCase().endsWith(".xml")) {
-                        // Set the current directory to the XML file's parent for attachment resolution
-                        currentDirectory = stream.getParent().toAbsolutePath().toString();
-                        processXmlFile(loggedInInfo, stream, warnings, logs, request, timeshiftInDays, students, courseId);
+                        // the XML file's parent is the directory its attachments resolve against
+                        pendingFiles.add(new PendingXmlFile(stream, stream.getParent().toAbsolutePath().toString()));
                     } else {
                         // Skip regular files (like JPG, PDF attachments) - they will be referenced by XML files
                     }
@@ -537,6 +614,27 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             }
         }
 
+        int total = pendingFiles.size();
+        listener.onProgress(ImportProgressListener.Phase.PATIENTS, 0, total);
+        for (int i = 0; i < total; i++) {
+            PendingXmlFile pending = pendingFiles.get(i);
+            currentDirectory = pending.attachmentDirectory;
+            processXmlFile(loggedInInfo, pending.xmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+            listener.onProgress(ImportProgressListener.Phase.PATIENTS, i + 1, total);
+        }
+    }
+
+    /**
+     * A patient file found by processXmlFilesInDirectory, with the directory its attachments resolve against.
+     */
+    private static final class PendingXmlFile {
+        final Path xmlFile;
+        final String attachmentDirectory;
+
+        PendingXmlFile(Path xmlFile, String attachmentDirectory) {
+            this.xmlFile = xmlFile;
+            this.attachmentDirectory = attachmentDirectory;
+        }
     }
 
     /**
@@ -973,7 +1071,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         File xmlF = new File(xmlFile);
 
         // the file name can hold the patient's name, so it is not logged
-        logger.info("Importing an XML file");
+        logger.debug("Importing an XML file");
 
         OmdCdsDocument.OmdCds omdCdsDocument;
         try {
