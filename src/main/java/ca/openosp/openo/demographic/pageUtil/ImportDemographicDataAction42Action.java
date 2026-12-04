@@ -70,7 +70,6 @@ import org.apache.struts2.action.UploadedFilesAware;
 import org.apache.struts2.dispatcher.multipart.UploadedFile;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.time.DateFormatUtils;
@@ -409,6 +408,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         ImportResult importResult = null;
         try {
             if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
+                currentDirectory = inputPath.toAbsolutePath().getParent().toString();
                 processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
             } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
                 // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
@@ -2688,7 +2688,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         if (b == null && filePath == null) {
                             err_othe.add("Error! No report file in xml (" + (i + 1) + ")");
                         } else {
-                            String docFileName = "ImportReport" + (i + 1) + "-" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss");
+                            String docFileName = "cds5_imported_report_" + (i + 1) + "_" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss") + "_" + safeFileNamePart(patientRec.getDemographics().getUniqueVendorIdSequence());
                             String docClass = null, docSubClass = null, contentType = "", contentDateTime = null, observationDate = null, updateDateTime = null, docCreator = admProviderNo;
                             String reviewer = null, reviewDateTime = null, source = null, sourceFacility = null, reportExtra = null;
                             Integer docNum = null;
@@ -2699,7 +2699,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                 contentType = repR[i].getFileExtensionAndVersion();
                                 docFileName += Util.mimeToExt(contentType);
                             } else {
-                                if (binaryFormat) err_data.add("Error! No File Extension for Report (" + (i + 1) + ")");
+                                if (binaryFormat) err_data.add("Warning! No File Extension for Report (" + (i + 1) + ")");
                             }
                             String docDesc = repR[i].getSubClass();
 
@@ -2713,7 +2713,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                     docDesc = docDesc.split("Document")[1].trim();
                             }
 
-                            if (StringUtils.empty(docDesc)) docDesc = "ImportReport" + (i + 1);
+                            if (StringUtils.empty(docDesc)) docDesc = "cds5 Imported Report " + (i + 1);
 
                             if (b != null) {
                                 try (FileOutputStream f = new FileOutputStream(docDir + docFileName)) {
@@ -2727,7 +2727,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                 }
 
                                 // Resolve and validate the source file
-                                // This returns only regular files (not directories) suitable for FileUtils.copyFile
+                                // This returns only regular files (not directories) suitable for Files.move
                                 File sourceFile = resolveReportSourceFile(currentDirectory, filePath, contentType);
                                 if (sourceFile == null) {
                                     err_data.add("Error! Cannot locate file for Report (" + (i + 1) + ")");
@@ -2748,7 +2748,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                     continue;
                                 }
 
-                                FileUtils.copyFile(sourceFile, new File(docDir + docFileName));
+                                // moving files ensures all files are accounted for
+                                Files.move(sourceFile.toPath(), Paths.get(docDir, docFileName));
                             }
 
                             if (repR[i].getClass1() != null) {
@@ -3222,25 +3223,50 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     protected String mapContentType(String contentType) {
 
-        if (".jpeg".equals(contentType) || ".jpg".equals(contentType)) {
-            return "image/jpeg";
+        if (contentType == null || contentType.trim().isEmpty()) {
+            return "application/octet-stream";
         }
-        if (".doc".equals(contentType)) {
-            return "application/msword";
+
+        // the export can already hold a MIME type such as application/pdf
+        if (contentType.contains("/")) {
+            return contentType.trim();
         }
-        if (".pdf".equals(contentType)) {
-            return "application/pdf";
+
+        String extension = contentType.trim().toLowerCase();
+        if (!extension.startsWith(".")) {
+            extension = "." + extension;
         }
-        if (".txt".equals(contentType)) {
-            return "text/plain";
+
+        switch (extension) {
+            case ".jpeg":
+            case ".jpg":
+                return "image/jpeg";
+            case ".doc":
+                return "application/msword";
+            case ".pdf":
+                return "application/pdf";
+            case ".txt":
+                return "text/plain";
+            case ".html":
+                return "text/html";
+            case ".rtf":
+                return "application/rtf";
+            default:
+                return "application/octet-stream";
         }
-        if (".html".equals(contentType)) {
-            return "text/html";
+    }
+
+    /**
+     * Makes a value safe to use inside a file name: anything but letters, digits, "-" and "_" becomes "_".
+     *
+     * @param value String the value to use, may be null
+     * @return String the safe value, empty when the value is null
+     */
+    private static String safeFileNamePart(String value) {
+        if (value == null) {
+            return "";
         }
-        if (".rtf".equals(contentType)) {
-            return "application/rtf";
-        }
-        return contentType;
+        return value.replaceAll("[^A-Za-z0-9_-]", "_");
     }
 
     /**
@@ -3323,7 +3349,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     /**
      * Validates an existing regular file against the allowed root directory.
      * Only returns files that exist AND are regular files (not directories or special files).
-     * This ensures the returned File can be used with FileUtils.copyFile without errors.
+     * This ensures the returned File can be used with Files.move without errors.
      *
      * @param file the file to validate
      * @param allowedRoot the allowed root directory
@@ -3336,7 +3362,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         // Only accept regular files, reject directories and other file types
-        // This prevents FileUtils.copyFile from failing when given a directory
+        // This prevents Files.move from failing when given a directory
         if (!file.isFile()) {
             return null;
         }
@@ -3441,7 +3467,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 keyword[0][i] = fillUp(keyword[0][i], ' ', keyword[1][i].length());
         }
 
-        File importLog = new File(dir, "ImportEvent-" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss") + ".log");
+        File importLog = new File(dir, "CDS5_Import_Event_" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss") + ".log");
         try (BufferedWriter out = new BufferedWriter(new FileWriter(importLog))) {
             int tableWidth = 0;
             for (int i = 0; i < keyword.length; i++) {
