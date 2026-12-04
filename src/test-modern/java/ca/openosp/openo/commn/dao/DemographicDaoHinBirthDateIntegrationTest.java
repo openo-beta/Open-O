@@ -65,14 +65,16 @@ class DemographicDaoHinBirthDateIntegrationTest extends OpenODaoTestBase {
     }
 
     @Test
-    @DisplayName("should return null when two records match")
-    void shouldReturnNull_whenTwoRecordsMatch() {
-        saveDemographic(HIN_TWO_MATCHES, "1980", "07", "05", "AC");
-        saveDemographic(HIN_TWO_MATCHES, "1980", "07", "05", "AC");
+    @DisplayName("should return the most recently updated record when two records match")
+    void shouldReturnMostRecentlyUpdated_whenTwoRecordsMatch() {
+        Demographic older = saveDemographic(HIN_TWO_MATCHES, "1980", "07", "05", "AC");
+        older.setLastUpdateDate(new Date(System.currentTimeMillis() - 86400000L));
+        demographicDao.save(older);
+        Demographic newer = saveDemographic(HIN_TWO_MATCHES, "1980", "07", "05", "AC");
 
         Integer result = demographicDao.getUniqueDemographicNoByHinAndBirthDate(HIN_TWO_MATCHES, "1980", "07", "05");
 
-        assertThat(result).isNull();
+        assertThat(result).isEqualTo(newer.getDemographicNo());
     }
 
     @Test

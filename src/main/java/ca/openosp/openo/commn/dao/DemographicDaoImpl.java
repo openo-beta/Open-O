@@ -598,8 +598,8 @@ public class DemographicDaoImpl extends HibernateDaoSupport implements Applicati
 
     /**
      * Scalar projection on the demographic number only: nothing is hydrated into the
-     * Hibernate session and no second level lookups are triggered. Two rows at most
-     * are fetched - just enough to tell a unique match from an ambiguous one.
+     * Hibernate session and no second level lookups are triggered. When several records
+     * match, the most recently updated one is returned.
      * Relies on an index on demographic.hin to stay off a full table scan.
      */
     @Override
@@ -610,7 +610,8 @@ public class DemographicDaoImpl extends HibernateDaoSupport implements Applicati
         String queryString = "SELECT d.DemographicNo FROM Demographic d WHERE d.Hin = :hin"
                 + " AND d.YearOfBirth = :yearOfBirth AND d.MonthOfBirth = :monthOfBirth"
                 + " AND d.DateOfBirth = :dateOfBirth"
-                + " AND (d.PatientStatus IS NULL OR d.PatientStatus <> 'MERGED')";
+                + " AND (d.PatientStatus IS NULL OR d.PatientStatus <> 'MERGED')"
+                + " ORDER BY d.lastUpdateDate desc";
 
         List<Integer> demographicNumbers = currentSession().createQuery(queryString, Integer.class)
                 .setParameter("hin", hin)
@@ -620,7 +621,7 @@ public class DemographicDaoImpl extends HibernateDaoSupport implements Applicati
                 .setMaxResults(2)
                 .getResultList();
 
-        return demographicNumbers.size() == 1 ? demographicNumbers.get(0) : null;
+        return demographicNumbers != null && !demographicNumbers.isEmpty() ? demographicNumbers.get(0) : null;
     }
 
     @Override

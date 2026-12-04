@@ -134,15 +134,15 @@ public interface DemographicManager {
     /**
      * Determine if a demographic record exists for the given health number and date of
      * birth. Intended for high volume duplicate checks: only the demographic number is
-     * read back and unique matches are required.
+     * read back.
      *
      * @param loggedInInfo LoggedInInfo the logged in user
      * @param hin String the health number
      * @param yearOfBirth String the 4 digit year of birth
      * @param monthOfBirth String the month of birth
      * @param dateOfBirth String the day of birth
-     * @return Integer the matching demographic number, or null when there is no match, more
-     *         than one match, or any parameter is missing.
+     * @return Integer the matching demographic number (the most recently updated one when
+     *         several match), or null when there is no match or any parameter is missing.
      * @throws SecurityException when the user is not logged in or lacks the read privilege
      */
     public Integer getDemographicNoByHinAndBirthDate(LoggedInInfo loggedInInfo, String hin, String yearOfBirth,

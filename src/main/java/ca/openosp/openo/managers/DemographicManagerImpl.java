@@ -881,15 +881,15 @@ public class DemographicManagerImpl implements DemographicManager {
      * a single indexed query selects the demographic number only - no entity, no
      * extensions, no audit write.
      *
-     * Merged records are ignored, and an ambiguous health number plus date of birth
-     * (more than one match) returns null rather than an arbitrary record.
+     * Merged records are ignored. When more than one record matches, the most recently
+     * updated record is returned.
      *
      * @param loggedInInfo LoggedInInfo the logged in user
      * @param hin          String health number; blank is treated as no match
      * @param yearOfBirth  String 4 digit year
      * @param monthOfBirth String month; a single digit is zero padded here
      * @param dateOfBirth  String day of month; a single digit is zero padded here
-     * @return Integer the single matching demographic number, otherwise null
+     * @return Integer the matching demographic number, otherwise null
      * @throws SecurityException when the user is not logged in or lacks the read privilege
      */
     @Override
