@@ -1042,9 +1042,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             // if the admission is null. That's a problem. An admission record is mandatory. The current patient record
             // is corrupted.
             if (admission == null) {
-                // the health number and the file name identify the patient, so they are not logged
+                // the health number and the file name identify the patient, so they are not logged;
+                // the import page and log name the chart by its number instead of the health number
                 logger.error("Error! Admission record for a pre-existing patient is missing. Skipping the import file.");
-                err_demo.add("Error! Admission record for pre-existing patient " + hin + " is missing. Admission records are mandatory. Check system for errors. " +
+                err_demo.add("Error! Admission record for pre-existing patient (Demographic no=" + existingDemographicNo + ") is missing. Admission records are mandatory. Check system for errors. " +
                         "Skipping import file to avoid potential duplication: " + xmlF.getName());
                 return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
             }
@@ -1061,7 +1062,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             if (admission.isAdmissionFromTransfer() &&
                     (uniqueImportFileId.equals(uniqueSourceFileId))) {
                 logger.warn("Warning! Patient already exists from a previous import attempt. Skipping the import file.");
-                err_demo.add("Warning! Patient hin " + hin + " already exists from previous import attempt! Confirm Admission records. Skipping import file " + xmlF.getName());
+                err_demo.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists from previous import attempt! Confirm Admission records. Skipping import file " + xmlF.getName());
                 return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
             }
 
@@ -1072,7 +1073,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             demographicNo = existingDemographicNo + "";
             demographic = demographicManager.getDemographic(loggedInInfo, demographicNo);
             logger.warn("Warning! Patient already exists. Updating the existing demographic record with the import file.");
-            warnings.add("Warning! Patient hin " + hin + " already exists! Updating existing demographic record with file " + xmlF.getName());
+            warnings.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists! Updating existing demographic record with file " + xmlF.getName());
         }
 
         // null demographic at this point confirms this patient is new. Create and insert a new demographic profile.
