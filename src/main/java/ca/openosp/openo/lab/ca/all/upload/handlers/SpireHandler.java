@@ -105,4 +105,9 @@ public class SpireHandler implements MessageHandler {
         return false;
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

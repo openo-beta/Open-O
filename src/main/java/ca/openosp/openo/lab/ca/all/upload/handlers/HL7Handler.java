@@ -122,4 +122,9 @@ public class HL7Handler implements MessageHandler {
         }
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

@@ -226,4 +226,10 @@ public class IHAHandler extends DefaultGenericHandler implements MessageHandler 
             return (null);
         }
     }
+
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

@@ -2184,4 +2184,51 @@ public class DemographicManagerUnitTest extends DemographicUnitTestBase {
             assertThat(result).hasSize(1);
         }
     }
+
+    /**
+     * Tests for the health number plus date of birth existence check used by the CDS import.
+     */
+    @Nested
+    @DisplayName("Health Number And Birth Date Lookup")
+    @Tag("read")
+    @Tag("search")
+    class HinAndBirthDateLookupTests {
+
+        @Test
+        @DisplayName("should zero pad month and day and return the demographic number")
+        void shouldPadMonthAndDay_whenLookingUpByHinAndBirthDate() {
+            when(mockDemographicDao.getUniqueDemographicNoByHinAndBirthDate(TEST_HIN, "1980", "07", "05"))
+                .thenReturn(TEST_DEMO_NO);
+
+            Integer result = manager.getDemographicNoByHinAndBirthDate(mockLoggedInInfo, " " + TEST_HIN + " ", "1980", "7", "5");
+
+            assertThat(result).isEqualTo(TEST_DEMO_NO);
+            verify(mockDemographicDao).getUniqueDemographicNoByHinAndBirthDate(TEST_HIN, "1980", "07", "05");
+        }
+
+        @Test
+        @DisplayName("should return null without a query when the health number is blank")
+        void shouldReturnNull_whenHinIsBlank() {
+            Integer result = manager.getDemographicNoByHinAndBirthDate(mockLoggedInInfo, "  ", "1980", "07", "05");
+
+            assertThat(result).isNull();
+            verify(mockDemographicDao, never()).getUniqueDemographicNoByHinAndBirthDate(anyString(), anyString(), anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("should return null without a query when a birth date part is missing")
+        void shouldReturnNull_whenBirthDatePartIsMissing() {
+            Integer result = manager.getDemographicNoByHinAndBirthDate(mockLoggedInInfo, TEST_HIN, "1980", null, "05");
+
+            assertThat(result).isNull();
+            verify(mockDemographicDao, never()).getUniqueDemographicNoByHinAndBirthDate(anyString(), anyString(), anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("should throw when the user is not logged in")
+        void shouldThrowSecurityException_whenNotLoggedIn() {
+            assertThatThrownBy(() -> manager.getDemographicNoByHinAndBirthDate(null, TEST_HIN, "1980", "07", "05"))
+                .isInstanceOf(SecurityException.class);
+        }
+    }
 }

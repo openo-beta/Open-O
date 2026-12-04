@@ -57,6 +57,10 @@ import cds.ReportsDocument.Reports.ReportReviewed;
 import cds.ReportsDocument.Reports.SourceAuthorPhysician;
 import cds.RiskFactorsDocument.RiskFactors;
 import cdsDt.*;
+import org.w3c.dom.Document;
+import org.xml.sax.ErrorHandler;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 import cdsDt.DiabetesComplicationScreening.ExamCode;
 import cdsDt.DiabetesMotivationalCounselling.CounsellingPerformed;
 import cdsDt.PersonNameStandard.LegalName;
@@ -66,7 +70,6 @@ import org.apache.struts2.action.UploadedFilesAware;
 import org.apache.struts2.dispatcher.multipart.UploadedFile;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.time.DateFormatUtils;
@@ -87,6 +90,7 @@ import ca.openosp.openo.casemgmt.service.CaseManagementManager;
 import ca.openosp.openo.documentManager.EDocUtil;
 import ca.openosp.openo.hospitalReportManager.HRMReport;
 import ca.openosp.openo.hospitalReportManager.HRMReportParser;
+import ca.openosp.openo.managers.DemographicManager;
 import ca.openosp.openo.managers.NioFileManager;
 import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LoggedInInfo;
@@ -102,15 +106,8 @@ import ca.openosp.openo.demographic.data.DemographicRelationship;
 import ca.openosp.openo.encounter.data.EctProgram;
 import ca.openosp.openo.encounter.oscarMeasurements.data.ImportExportMeasurements;
 import ca.openosp.openo.lab.FileUploadCheck;
-import ca.openosp.openo.lab.LabRequestReportLink;
-import ca.openosp.openo.lab.ca.all.Hl7textResultsData;
 import ca.openosp.openo.lab.ca.all.upload.HandlerClassFactory;
-import ca.openosp.openo.lab.ca.all.upload.handlers.CMLHandler;
-import ca.openosp.openo.lab.ca.all.upload.handlers.ExcellerisOntarioHandler;
-import ca.openosp.openo.lab.ca.all.upload.handlers.GDMLHandler;
-import ca.openosp.openo.lab.ca.all.upload.handlers.MDSHandler;
 import ca.openosp.openo.lab.ca.all.upload.handlers.MessageHandler;
-import ca.openosp.openo.lab.ca.all.upload.handlers.PATHL7Handler;
 import ca.openosp.openo.lab.ca.all.util.Utilities;
 import ca.openosp.openo.prevention.PreventionData;
 import ca.openosp.openo.providers.data.ProviderData;
@@ -118,23 +115,27 @@ import ca.openosp.openo.prescript.data.RxDrugData;
 import ca.openosp.openo.prescript.data.RxDrugData.DrugMonograph;
 import ca.openosp.openo.util.ConversionUtils;
 import ca.openosp.openo.util.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import ca.openosp.openo.util.UtilDateUtilities;
 
 import javax.servlet.ServletContext;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.validation.SchemaFactory;
 import java.awt.*;
 import java.io.*;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.nio.file.*;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.*;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -143,7 +144,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     HttpServletResponse response = ServletActionContext.getResponse();
 
 
-    private SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
+    private final SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
 
     private static final Logger logger = MiscUtils.getLogger();
     private static final String PATIENTID = "Patient";
@@ -162,6 +163,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
     private static final String RISKFACTOR = "Risk";
+    // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag
+    private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b[^<>]*>";
     private static String currentDirectory;
     private static List<Path> validXmlFileList = Collections.emptyList();
 
@@ -173,26 +176,35 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     HashMap<String, Integer> entries = new HashMap<String, Integer>();
     Integer importNo = 0;
     OscarProperties oscarProperties = OscarProperties.getInstance();
-    List<String> importErrors = new ArrayList<String>();
+    List<String> importErrors;
 
-    ProgramManager programManager = (ProgramManager) SpringUtils.getBean(ProgramManager.class);
-    AdmissionManager admissionManager = (AdmissionManager) SpringUtils.getBean(AdmissionManager.class);
-    AdmissionDao admissionDao = (AdmissionDao) SpringUtils.getBean(AdmissionDao.class);
-    CaseManagementManager caseManagementManager = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
-    DrugDao drugDao = (DrugDao) SpringUtils.getBean(DrugDao.class);
-    DrugReasonDao drugReasonDao = (DrugReasonDao) SpringUtils.getBean(DrugReasonDao.class);
-    DemographicArchiveDao demoArchiveDao = (DemographicArchiveDao) SpringUtils.getBean(DemographicArchiveDao.class);
-    ProviderDataDao providerDataDao = (ProviderDataDao) SpringUtils.getBean(ProviderDataDao.class);
-    PartialDateDao partialDateDao = (PartialDateDao) SpringUtils.getBean(PartialDateDao.class);
-    DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
-    OscarAppointmentDao appointmentDao = (OscarAppointmentDao) SpringUtils.getBean(OscarAppointmentDao.class);
+    DemographicManager demographicManager = SpringUtils.getBean(DemographicManager.class);
+    ProgramManager programManager = SpringUtils.getBean(ProgramManager.class);
+    AdmissionManager admissionManager = SpringUtils.getBean(AdmissionManager.class);
+    CaseManagementManager caseManagementManager = SpringUtils.getBean(CaseManagementManager.class);
+    DrugDao drugDao = SpringUtils.getBean(DrugDao.class);
+    DrugReasonDao drugReasonDao = SpringUtils.getBean(DrugReasonDao.class);
+    DemographicArchiveDao demoArchiveDao = SpringUtils.getBean(DemographicArchiveDao.class);
+    ProviderDataDao providerDataDao = SpringUtils.getBean(ProviderDataDao.class);
+    PartialDateDao partialDateDao = SpringUtils.getBean(PartialDateDao.class);
+    DemographicExtDao demographicExtDao = SpringUtils.getBean(DemographicExtDao.class);
+    OscarAppointmentDao appointmentDao = SpringUtils.getBean(OscarAppointmentDao.class);
     PatientLabRoutingDao patientLabRoutingDao = SpringUtils.getBean(PatientLabRoutingDao.class);
     ProviderLabRoutingDao providerLabRoutingDao = SpringUtils.getBean(ProviderLabRoutingDao.class);
-    MeasurementsExtDao measurementsExtDao = SpringUtils.getBean(MeasurementsExtDao.class);
     IssueDAO issueDao = SpringUtils.getBean(IssueDAO.class);
-    DemographicContactDao contactDao = (DemographicContactDao) SpringUtils.getBean(DemographicContactDao.class);
+    DemographicContactDao contactDao = SpringUtils.getBean(DemographicContactDao.class);
+    HRMDocumentDao hrmDocDao = SpringUtils.getBean(HRMDocumentDao.class);
+    HRMDocumentCommentDao hrmDocCommentDao = SpringUtils.getBean(HRMDocumentCommentDao.class);
+    HRMDocumentSubClassDao hrmDocSubClassDao = SpringUtils.getBean(HRMDocumentSubClassDao.class);
+    HRMDocumentToDemographicDao hrmDocToDemoDao = SpringUtils.getBean(HRMDocumentToDemographicDao.class);
+    PharmacyInfoDao pharmacyInfoDao = SpringUtils.getBean(PharmacyInfoDao.class);
+    DemographicPharmacyDao demographicPharmacyDao = SpringUtils.getBean(DemographicPharmacyDao.class);
+    ContactDao contactDao1 = SpringUtils.getBean(ContactDao.class);
 
     private final NioFileManager nioFileManager = SpringUtils.getBean(NioFileManager.class);
+    private static volatile DocumentBuilderFactory importFactory;
+    private static volatile DocumentBuilderFactory safeParseFactory;
+    private static final SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddkkmmssSS");
 
     private LabUploadWs labUpload = new LabUploadWs();
 
@@ -218,10 +230,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         admProviderNo = (String) request.getSession().getAttribute("user");
         programId = new EctProgram(request.getSession()).getProgram(admProviderNo);
         matchProviderNames = this.isMatchProviderNames();
-        ArrayList<String> warnings = new ArrayList<>();
-        ArrayList<String[]> logs = new ArrayList<>();
-        validXmlFileList = new ArrayList<>();
-        String[] logResult;
 
         /*
          * get filename, filetype, and input stream of the import; then
@@ -247,8 +255,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             throw new IllegalArgumentException("Invalid file path: Access outside the allowed directory is not permitted.");
         }
 
-        int dotIndex = filename.lastIndexOf('.');
-        String filetype = (dotIndex == -1) ? "" : filename.substring(dotIndex + 1).toLowerCase();
         Path directory;
         try (InputStream inputStream = Files.newInputStream(filePath);
              ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream()) {
@@ -285,68 +291,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
         logger.debug("apply this patient to " + students.size() + " students");
 
-        /*
-         * Determine what kind of file was uploaded and process accordingly
-         * Single XML File: process accordingly.
-         * ZIP File: unzip into temp directory and delete source
-         * Link to Directory: recurse tree and process XML
-         *
-         * TODO: At the moment it is expected that an XML file is an import of a single patient file.
-         *  Whereas a ZIP file will contain a directory of several directories each representing
-         *  a patient file and each containing a single XML File and additional PDF's
-         *  Expectations of how uploaded export files are batched and formatted should be studied and standardized.
-         *
-         */
-
-        // if the saved temporary file is an XML import of a single patient file, then go straight to processing
-        if (filetype.contains("xml") && Files.exists(directory) && Files.isRegularFile(directory)) {
-            processXmlFile(loggedInInfo, directory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        //TODO if the saved temporary file is a zip file then go on to unzip and process the directory tree.
-        // more checks and standards needed.
-        else if (filetype.contains("zip") && Files.exists(directory)) {
-            // unzip into parent directory
-            Path rootDirectory = unzipFile(directory);
-            // process starting at parent directory.
-            processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        // if the saved temporary file is a directory tree; then search for and process the xml file in each directory
-        else if (Files.exists(directory)) {
-            processXmlFilesInDirectory(loggedInInfo, directory, warnings, logs, request, this.getTimeshiftInDays(), students, courseId);
-        }
-
-        //TODO is it possible that the uploaded file is an batch file of XML files? If so, then a process is needed to
-        // parse the xml batch file into individual XML patient files.
-
-
-        // use the completed valid xml list to run through the contact imports.
-        for (Path validXmlFile : validXmlFileList) {
-            logResult = importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, this.getTimeshiftInDays(), students, courseId);
-            logs.add(logResult);
-        }
-
-        /*
-         * a new import log gets generated into the root of the temporary directory.
-         * It gets offered as a download to the end user.
-         * TODO this log should be stored so that it can be retrieved later by the end user.
-         */
-        // Check if any files were processed before creating import log
-        if (logs.isEmpty()) {
-            warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
-            // Create empty log entry so makeImportLog doesn't crash
-            logs.add(new String[]{"No files processed"});
-        }
-
-        // Save import log to servlet context temp directory (safeDir) so ImportLogDownload2Action can find it
-        File importLog = makeImportLog(logs, safeDir.getCanonicalPath());
+        // the web upload runs through the same import as the command line; the import log is saved to the
+        // servlet context temp directory (safeDir) so ImportLogDownload2Action can find it
+        ImportResult importResult = importFromPath(loggedInInfo, directory, admProviderNo, programId, matchProviderNames,
+                this.getTimeshiftInDays(), request, students, courseId, safeDir.getCanonicalPath(), ImportProgressListener.NONE);
+        ArrayList<String> warnings = new ArrayList<>(importResult.getWarnings());
 
         //channel warnings and importlog to browser
         request.setAttribute("warnings", warnings);
-        request.setAttribute("importlog", importLog.getPath());
+        request.setAttribute("importlog", importResult.getImportLogPath());
         resetProviderBean(request);
-        generateResponse(response, warnings, importLog.getPath());
+        generateResponse(response, warnings, importResult.getImportLogPath());
         return SUCCESS;
     }
 
@@ -363,22 +318,273 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
     /**
+     * Receives progress from importFromPath. Callbacks carry counts only, never file names:
+     * CDS export files and folders are commonly named after the patient.
+     */
+    public interface ImportProgressListener {
+
+        /** The stages of an import, in the order they run. */
+        enum Phase { EXTRACTING, PATIENTS, CONTACTS }
+
+        /** A listener that ignores the progress. */
+        ImportProgressListener NONE = (phase, completed, total) -> { };
+
+        /**
+         * Called when a phase starts and after each item in it finishes.
+         *
+         * @param phase Phase the stage of the import
+         * @param completed int items finished so far in this phase
+         * @param total int items in this phase, or -1 when not known in advance
+         */
+        void onProgress(Phase phase, int completed, int total);
+    }
+
+    /**
+     * Result returned by importFromPath() for use by command-line callers.
+     */
+    public static class ImportResult {
+        public final List<String> warnings;
+        public final List<String[]> logs;
+        public final String importLogPath;
+
+        ImportResult(List<String> warnings, List<String[]> logs, String importLogPath) {
+            this.warnings = Collections.unmodifiableList(warnings);
+            this.logs = Collections.unmodifiableList(logs);
+            this.importLogPath = importLogPath;
+        }
+
+        public List<String> getWarnings() {
+            return warnings;
+        }
+
+        public List<String[]> getLogs() {
+            return logs;
+        }
+
+        public String getImportLogPath() {
+            return importLogPath;
+        }
+    }
+
+    /**
+     * Entry point for command-line import. Accepts a file-system path (XML file, ZIP file, or
+     * directory) instead of an HTTP multipart upload.
+     *
+     * @param loggedInInfo     authenticated provider context
+     * @param inputPath        path to an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo       provider number performing the import
+     * @param programId        program ID to associate; pass "0" for the default
+     * @param matchProviderNames whether to match providers by name during import
+     * @param timeshiftInDays  shift appointment/note dates by this many days (0 = no shift)
+     */
+    public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays) throws Exception {
+        return importFromPath(loggedInInfo, inputPath, providerNo, programId, matchProviderNames,
+                timeshiftInDays, ImportProgressListener.NONE);
+    }
+
+    /**
+     * As {@link #importFromPath(LoggedInInfo, Path, String, String, boolean, int)}, reporting
+     * progress to the given listener as each patient file and contact pass completes.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param inputPath Path an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo String the provider number performing the import
+     * @param programId String the program ID to associate; "0" for the default
+     * @param matchProviderNames boolean whether to match providers by name during import
+     * @param timeshiftInDays int shift appointment and note dates by this many days (0 = no shift)
+     * @param progressListener ImportProgressListener receives the progress; null for none
+     * @return ImportResult the warnings, per-patient results and import log path
+     * @throws Exception when a file cannot be read or imported
+     */
+    public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays, ImportProgressListener progressListener) throws Exception {
+        // the command line has no web request and no course; its import log goes to BASE_DOCUMENT_DIR
+        return importFromPath(loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays,
+                null, new ArrayList<>(), 0,
+                Paths.get(OscarProperties.getInstance().getProperty("BASE_DOCUMENT_DIR")).toAbsolutePath().toString(),
+                progressListener);
+    }
+
+    /**
+     * Imports an XML file, ZIP file or directory of patient files. Both the web upload and the
+     * command line run through this method.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param inputPath Path an XML file, ZIP file, or directory of patient XML files
+     * @param providerNo String the provider number performing the import
+     * @param programId String the program ID to associate
+     * @param matchProviderNames boolean whether to match providers by name during import
+     * @param timeshiftInDays int shift appointment and note dates by this many days (0 = no shift)
+     * @param request HttpServletRequest the web request, or null from the command line
+     * @param students List<Provider> the course students each patient is also imported for; empty for none
+     * @param courseId int the course the students belong to; 0 for none
+     * @param logDirectory String the directory the import log is written to
+     * @param progressListener ImportProgressListener receives the progress; null for none
+     * @return ImportResult the warnings, per-patient results and import log path
+     * @throws Exception when a file cannot be read or imported
+     */
+    ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
+            String providerNo, String programId, boolean matchProviderNames,
+            int timeshiftInDays, HttpServletRequest request, List<Provider> students, int courseId,
+            String logDirectory, ImportProgressListener progressListener) throws Exception {
+
+        ImportProgressListener listener = progressListener != null ? progressListener : ImportProgressListener.NONE;
+        this.admProviderNo = providerNo;
+        this.matchProviderNames = matchProviderNames;
+        this.programId = programId;
+        validXmlFileList = new ArrayList<>();
+
+        ArrayList<String> warnings = new ArrayList<>();
+        ArrayList<String[]> logs = new ArrayList<>();
+
+        String fileName = inputPath.getFileName().toString().toLowerCase();
+
+        /*
+         * Determine what kind of file was uploaded and process accordingly
+         * Single XML File: process accordingly.
+         * ZIP File: unzip into temp directory and delete source
+         * Link to Directory: recurse tree and process XML
+         *
+         * TODO: At the moment it is expected that an XML file is an import of a single patient file.
+         *  Whereas a ZIP file will contain a directory of several directories each representing
+         *  a patient file and each containing a single XML File and additional PDF's
+         *  Expectations of how uploaded export files are batched and formatted should be studied and standardized.
+         *
+         * TODO is it possible that the uploaded file is an batch file of XML files? If so, then a process is needed to
+         *  parse the xml batch file into individual XML patient files.
+         */
+        ImportResult importResult = null;
+        boolean contactsImported = false;
+        try {
+            if (Files.isRegularFile(inputPath) && fileName.endsWith(".xml")) {
+                currentDirectory = inputPath.toAbsolutePath().getParent().toString();
+                listener.onProgress(ImportProgressListener.Phase.PATIENTS, 0, 1);
+                processXmlFile(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId);
+                listener.onProgress(ImportProgressListener.Phase.PATIENTS, 1, 1);
+            } else if (Files.isRegularFile(inputPath) && fileName.endsWith(".zip")) {
+                // unzipFile deletes the zip and imports everything next to it, so it works on a copy in its own folder;
+                // the user's zip and the other files in its folder are left alone
+                Path workDirectory = Files.createTempDirectory("cds-import-");
+                try {
+                    Path zipCopy = Files.copy(inputPath, workDirectory.resolve(inputPath.getFileName()));
+                    listener.onProgress(ImportProgressListener.Phase.EXTRACTING, 0, -1);
+                    Path rootDirectory = unzipFile(zipCopy);
+                    processXmlFilesInDirectory(loggedInInfo, rootDirectory, warnings, logs, request, timeshiftInDays, students, courseId, listener);
+                    // the contacts are read from the unzipped files, so they are linked before the folder is removed
+                    importAllContacts(loggedInInfo, warnings, request, timeshiftInDays, students, courseId, listener);
+                    contactsImported = true;
+                } finally {
+                    // the unzipped patient files are copied into the EMR by the import, the temporary copy is removed
+                    deleteDirectory(workDirectory);
+                }
+            } else if (Files.isDirectory(inputPath)) {
+                processXmlFilesInDirectory(loggedInInfo, inputPath, warnings, logs, request, timeshiftInDays, students, courseId, listener);
+            } else if (request != null) {
+                // a web upload that is neither XML nor ZIP has nothing to import; it is reported below
+                logger.warn("Import upload is not an .xml or .zip file");
+            } else {
+                throw new IllegalArgumentException("Input must be an .xml file, .zip file, or directory: " + inputPath);
+            }
+
+            // use the completed valid xml list to run through the contact imports.
+            if (!contactsImported) {
+                importAllContacts(loggedInInfo, warnings, request, timeshiftInDays, students, courseId, listener);
+            }
+        } catch (Exception e) {
+            // the error message can hold the path, and the path a patient's name, so only the error type is logged
+            logger.error("Error processing the import input: " + e.getClass().getSimpleName());
+            // the person importing must see that the import stopped before the end
+            warnings.add("Error! The import stopped before all files were processed: " + e.getMessage());
+        } finally {
+            // Check if any files were processed before creating import log
+            if (logs.isEmpty()) {
+                warnings.add("No valid XML files found to import. Please check the uploaded file structure.");
+                // Create empty log entry so makeImportLog doesn't crash
+                logs.add(new String[]{"No files processed"});
+            }
+
+            /*
+             * a new import log gets generated into the log directory.
+             * It gets offered as a download to the end user.
+             */
+            File importLog = makeImportLog(logs, logDirectory);
+            importResult = new ImportResult(warnings, logs, importLog.getPath());
+        }
+        return importResult;
+    }
+
+    /**
+     * Links the contacts of every patient file imported so far, reporting progress per file.
+     *
+     * @param loggedInInfo LoggedInInfo the authenticated provider context
+     * @param warnings ArrayList&lt;String&gt; collects the warnings for the result page
+     * @param request HttpServletRequest the web request, or null from the command line
+     * @param timeshiftInDays int shift dates by this many days (0 = no shift)
+     * @param students List&lt;Provider&gt; the course students; empty for none
+     * @param courseId int the course the students belong to; 0 for none
+     * @param listener ImportProgressListener receives the progress
+     * @throws Exception when a contact cannot be imported
+     */
+    private void importAllContacts(LoggedInInfo loggedInInfo, ArrayList<String> warnings, HttpServletRequest request,
+                                   int timeshiftInDays, List<Provider> students, int courseId,
+                                   ImportProgressListener listener) throws Exception {
+        int contactTotal = validXmlFileList.size();
+        listener.onProgress(ImportProgressListener.Phase.CONTACTS, 0, contactTotal);
+        for (int i = 0; i < contactTotal; i++) {
+            importContacts(loggedInInfo, validXmlFileList.get(i).toString(), warnings, request, timeshiftInDays, students, courseId);
+            listener.onProgress(ImportProgressListener.Phase.CONTACTS, i + 1, contactTotal);
+        }
+    }
+
+    /**
+     * Deletes a folder and everything in it. A file that cannot be deleted is logged by name only.
+     *
+     * @param directory Path the folder to delete
+     */
+    private void deleteDirectory(Path directory) {
+        try (Stream<Path> paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    logger.error("Could not delete temporary import file " + path.getFileName() + ": " + e.getClass().getSimpleName());
+                }
+            });
+        } catch (IOException e) {
+            logger.error("Could not clean the temporary import folder: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * Search for all XML / CDS / CMS patient files in a given directory and process.
+     *
+     * The files are collected before any are imported so the total is known up front for
+     * progress reporting.
      */
     private void processXmlFilesInDirectory(LoggedInInfo loggedInInfo, Path fileDirectory, ArrayList<String> warnings, ArrayList<String[]> logs,
-                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws IOException {
+                                            HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId,
+                                            ImportProgressListener listener) throws Exception {
+
+        // current parent directory could also contain attachments found in the same directory
+        currentDirectory = fileDirectory.toString();
+
+        List<PendingXmlFile> pendingFiles = new ArrayList<>();
         try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(fileDirectory)) {
             for (Path stream : directoryStream) {
                 if (Files.isDirectory(stream)) {
-                    // set the current directory globally. Other methods use it to retrieve relative files.
-                    currentDirectory = stream.toAbsolutePath().toString();
+                    // Other methods use currentDirectory to retrieve relative files, so remember which
+                    // directory was in effect for each file and restore it when that file is imported.
+                    String attachmentDirectory = stream.toAbsolutePath().toString();
 
                     /* check for an XML file that matches the folder name (standard). It's best for performance
                      * to avoid hunting through the folders when not needed.
                      */
-                    Path xmlFile = Paths.get(currentDirectory, stream.toFile().getName() + ".xml");
+                    Path xmlFile = Paths.get(attachmentDirectory, stream.toFile().getName() + ".xml");
                     if (Files.exists(xmlFile)) {
-                        processXmlFile(loggedInInfo, xmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+                        pendingFiles.add(new PendingXmlFile(xmlFile, attachmentDirectory));
                     }
 
                     /*
@@ -388,16 +594,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         List<Path> possibleXmlFileList = searchFileByExtension(stream, warnings);
                         for (Path possibleXmlFile : possibleXmlFileList) {
                             if (Files.exists(possibleXmlFile)) {
-                                processXmlFile(loggedInInfo, possibleXmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+                                pendingFiles.add(new PendingXmlFile(possibleXmlFile, attachmentDirectory));
                             }
                         }
                     }
                 } else if (Files.isRegularFile(stream)) {
                     String filePath = stream.toString();
                     if (filePath.toLowerCase().endsWith(".xml")) {
-                        // Set the current directory to the XML file's parent for attachment resolution
-                        currentDirectory = stream.getParent().toAbsolutePath().toString();
-                        processXmlFile(loggedInInfo, stream, warnings, logs, request, timeshiftInDays, students, courseId);
+                        // the XML file's parent is the directory its attachments resolve against
+                        pendingFiles.add(new PendingXmlFile(stream, stream.getParent().toAbsolutePath().toString()));
                     } else {
                         // Skip regular files (like JPG, PDF attachments) - they will be referenced by XML files
                     }
@@ -407,9 +612,28 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     warnings.add("Skipped invalid path type (not a file or directory)");
                 }
             }
-        } catch (Exception e) {
-            logger.error("Error processing XML files in directory", e);
-            throw new RuntimeException(e);
+        }
+
+        int total = pendingFiles.size();
+        listener.onProgress(ImportProgressListener.Phase.PATIENTS, 0, total);
+        for (int i = 0; i < total; i++) {
+            PendingXmlFile pending = pendingFiles.get(i);
+            currentDirectory = pending.attachmentDirectory;
+            processXmlFile(loggedInInfo, pending.xmlFile, warnings, logs, request, timeshiftInDays, students, courseId);
+            listener.onProgress(ImportProgressListener.Phase.PATIENTS, i + 1, total);
+        }
+    }
+
+    /**
+     * A patient file found by processXmlFilesInDirectory, with the directory its attachments resolve against.
+     */
+    private static final class PendingXmlFile {
+        final Path xmlFile;
+        final String attachmentDirectory;
+
+        PendingXmlFile(Path xmlFile, String attachmentDirectory) {
+            this.xmlFile = xmlFile;
+            this.attachmentDirectory = attachmentDirectory;
         }
     }
 
@@ -558,6 +782,9 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      */
     private void processXmlFile(LoggedInInfo loggedInInfo, Path xmlFile, ArrayList<String> warnings, ArrayList<String[]> logs, HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws Exception {
         String[] logResult = importXML(loggedInInfo, xmlFile.toString(), warnings, request, timeshiftInDays, students, courseId, false);
+        importNo++;
+        demographic = null;
+        demographicNo = null;
         validXmlFileList.add(xmlFile);
         logs.add(logResult);
     }
@@ -578,45 +805,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return filteredFileList;
     }
 
-//    private void saveParts(String tmpDir,String ifile) throws Exception {
-//    	int len = 0;
-//    	byte[] buf = new byte[1024];
-//
-//        ZipInputStream in = new ZipInputStream(new FileInputStream(ifile));
-//        ZipEntry entry = in.getNextEntry();
-//        String entryDir = "";
-//
-//        while (entry!=null) {
-//            String entryName = entry.getName();
-//            if (entry.isDirectory())
-//            	entryDir = entryName;
-//            if (entryName.startsWith(entryDir))
-//            	entryName = entryName.substring(entryDir.length());
-//
-//            if(entryName.isEmpty()) {
-//            	entry = in.getNextEntry();
-//            	continue;
-//            }
-//
-//
-//            String ofile = tmpDir + entryDir +  entryName;
-//
-//            if (!matchFileExt(ofile, "xml")) {
-//                OutputStream out = null;
-//                try {
-//                	String path = ofile.substring(0,ofile.lastIndexOf(File.separator));
-//                	new File(path).mkdirs();
-//                    out = new FileOutputStream(ofile);
-//                    while ((len=in.read(buf)) > 0) out.write(buf,0,len);
-//                    out.close();
-//                } finally {
-//                	IOUtils.closeQuietly(out);
-//                }
-//            }
-//            entry = in.getNextEntry();
-//        }
-//        in.close();
-//    }
 
     private void resetProviderBean(HttpServletRequest request) {
         ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
@@ -627,8 +815,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         request.getSession().setAttribute("providerBean", providerBean);
     }
 
-    private String[] importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId) throws SQLException, Exception {
-        return importContacts(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, null, null, 0);
+    private void importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId) throws SQLException, Exception {
+        importContacts(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, null, null, 0);
     }
 
     private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, List<Provider> students, int courseId, boolean cleanFile) throws SQLException, Exception {
@@ -651,7 +839,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             String[] result = importXML(loggedInInfo, xmlFile, warnings, request, timeShiftInDays, student, p, courseId, cleanFile);
             logs.addAll(convertLog(result));
         }
-        return logs.toArray(new String[logs.size()]);
+        return logs.toArray(new String[0]);
     }
 
     private List<String> convertLog(String[] logs) {
@@ -660,7 +848,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return tmp;
     }
 
-    private String[] importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId) throws SQLException, Exception {
+    private void importContacts(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId) throws SQLException, Exception {
         DemographicData dd = new DemographicData();
 
         String docDir = oscarProperties.getDocumentDirectory();
@@ -672,20 +860,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         File xmlF = new File(xmlFile);
         OmdCdsDocument.OmdCds omdCds = null;
         try {
-            XmlOptions opts = new XmlOptions();
-            List c = new ArrayList();
-
-            opts.setErrorListener(c);
-            opts.setDocumentType(OmdCdsDocument.Factory.newInstance().schemaType());
-            omdCds = OmdCdsDocument.Factory.parse(xmlF, opts).getOmdCds();
-
-            omdCds.validate(opts);
-
-
-        } catch (IOException ex) {
-            logger.error("Error", ex);
-        } catch (XmlException ex) {
-            logger.error("Error", ex);
+            omdCds = parseXML(xmlF);
+        } catch (Exception ex) {
+            // the path can hold the patient's name, so only the error type is logged
+            logger.error("Error parsing XML file: " + ex.getClass().getSimpleName());
+            warnings.add("Error parsing XML file: " + xmlFile);
+        }
+        if (omdCds == null) {
+            // the parse failed above and already recorded a warning; nothing to import from this file
+            return;
         }
         PatientRecord patientRec = omdCds.getPatientRecord();
 
@@ -710,7 +893,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             patientName = lastName + "," + firstName;
         }
 
-        String birthDate = getCalDate(demo.getDateOfBirth(), timeShiftInDays);
+        String birthDate = Util.getCalDate(demo.getDateOfBirth(), timeShiftInDays);
         String sex = demo.getGender() != null ? demo.getGender().toString() : "";
         String hin = null;
         cdsDt.HealthCard healthCard = demo.getHealthCard();
@@ -720,15 +903,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         //Check duplicate
         ArrayList<Demographic> demodup = null;
-        if (StringUtils.filled(hin)) demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
-        else demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
-        if (demodup.size() == 0) {
+        if (StringUtils.filled(hin)) {
+            demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
+        } else {
+            demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
+        }
+        if (demodup.isEmpty()) {
             logger.info("patient to add contact to not found");
-            return null;
+            warnings.add("Patient contact not found: " + lastName + ", " + firstName + " (" + birthDate + ")");
+            return;
         }
         if (demodup.size() > 1) {
             logger.info("found multiple patients to add contact to");
-            return null;
+            warnings.add("Multiple patients found for contact: " + lastName + ", " + firstName + " (" + birthDate + ")");
+            return;
         }
 
         Demographic patient = demodup.get(0);
@@ -780,6 +968,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             // If contact not found, create as "Contact-only" demographic
             if (StringUtils.empty(cDemoNo)) {
+                warnings.add("External contact not found. Creating new contact information " + cLastName + ", " + cFirstName);
                 String psDate = UtilDateUtilities.DateToString(new Date(), "yyyy-MM-dd");
                 DemographicAddResult demoRes = dd.addDemographic(loggedInInfo,
                         "", cLastName, cFirstName, "", // title, last, first, middleNames
@@ -806,7 +995,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     demographicExtDao.addKey(providerNo, Integer.parseInt(cDemoNo), "demo_cell", cellPhone);
                 }
 
-                insertIntoAdmission(cDemoNo);
+                insertIntoAdmission(cDemoNo, null);
             }
 
             logger.info("adding contacts: " + cLastName + "," + cFirstName + " = " + cDemoNo);
@@ -839,7 +1028,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             // Create demographic relationships
             if (StringUtils.filled(cDemoNo)) {
-                Facility facility = (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY);
+                Facility facility = request != null ? (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY) : null;
                 Integer facilityId = null;
                 if (facility != null) facilityId = facility.getId();
 
@@ -856,726 +1045,225 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
             }
         }
-
-        return null;
     }
 
 
-    private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId, boolean cleanFile) throws SQLException, Exception {
+    private String[] importXML(LoggedInInfo loggedInInfo, String xmlFile, ArrayList<String> warnings, HttpServletRequest request, int timeShiftInDays, Provider student, Program admitTo, int courseId, boolean cleanFile) throws Exception {
         ArrayList<String> err_demo = new ArrayList<String>(); //errors: duplicate demographics
         ArrayList<String> err_data = new ArrayList<String>(); //errors: discrete data
         ArrayList<String> err_summ = new ArrayList<String>(); //errors: summary
         ArrayList<String> err_othe = new ArrayList<String>(); //errors: other categories
         ArrayList<String> err_note = new ArrayList<String>(); //non-errors: notes
         importErrors = new ArrayList<String>();
+        patientName = null;
+        demographicNo = null;
+        Integer existingDemographicNo = null;
+        Admission admission = null;
 
         String docDir = oscarProperties.getDocumentDirectory();
         docDir = Util.fixDirName(docDir);
         if (!Util.checkDir(docDir)) {
-            logger.debug("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
+            warnings.add("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
+            logger.error("Error! Cannot write to DOCUMENT_DIR - Check oscar.properties or dir permissions.");
         }
 
+        // build patient record and validate
         File xmlF = new File(xmlFile);
-        PatientRecord patientRec = null;
+
+        // the file name can hold the patient's name, so it is not logged
+        logger.debug("Importing an XML file");
+
+        OmdCdsDocument.OmdCds omdCdsDocument;
         try {
-            XmlOptions opts = new XmlOptions();
-            List c = new ArrayList();
-
-            opts.setErrorListener(c);
-            opts.setDocumentType(OmdCdsDocument.Factory.newInstance().schemaType());
-            OmdCdsDocument.OmdCds omdCds = OmdCdsDocument.Factory.parse(xmlF, opts).getOmdCds();
-            omdCds.validate(opts);
-            patientRec = omdCds.getPatientRecord();
-        } catch (IOException ex) {
-            logger.error("Error", ex);
-        } catch (XmlException ex) {
-            logger.error("Error", ex);
-        }
-
-        //DEMOGRAPHICS
-        Demographics demo = patientRec.getDemographics();
-        cdsDt.PersonNameStandard.LegalName legalName = demo.getNames().getLegalName();
-        String lastName = "", firstName = "";
-        String lastNameQualifier = null, firstNameQualifier = null;
-        if (legalName != null) {
-            if (legalName.getLastName() != null) {
-                lastName = StringUtils.noNull(legalName.getLastName().getPart());
-                if (legalName.getLastName().getPartQualifier() != null) {
-                    lastNameQualifier = legalName.getLastName().getPartQualifier().toString();
-                }
-            }
-            if (legalName.getFirstName() != null) {
-                firstName = StringUtils.noNull(legalName.getFirstName().getPart());
-                if (legalName.getFirstName().getPartQualifier() != null) {
-                    firstNameQualifier = legalName.getFirstName().getPartQualifier().toString();
-                }
-            }
-        } else {
-            err_data.add("Error! No Legal Name");
-        }
-
-        //other names
-        String otherNameTxt = null;
-
-        LegalName.OtherName[] legalOtherNames = new LegalName.OtherName[0];
-        if (legalName != null && legalName.getOtherNameArray() != null) {
-            legalOtherNames = legalName.getOtherNameArray();
-        }
-        String middleNames = "";
-
-        for (LegalName.OtherName otherName : legalOtherNames) {
-            if (otherName.getPartQualifier() == PersonNamePartQualifierCode.CL && otherName.getPartType() == PersonNamePartTypeCode.GIV) {
-                middleNames += (otherName.getPart() + " ");
-            }
-        }
-        middleNames = middleNames.trim();
-
-        OtherNames[] otherNames = demo.getNames().getOtherNamesArray();
-        for (OtherNames otherName : otherNames) {
-            OtherNames.OtherName[] otherNames2 = otherName.getOtherNameArray();
-            for (OtherNames.OtherName otherName2 : otherNames2) {
-                if (otherNameTxt == null) {
-                    otherNameTxt = otherName2.getPart();
-                    // sometimes the legal first name is empty
-                    if (firstName.isEmpty()) {
-                        firstName = otherName2.getPart();
-                    }
-                } else {
-                    otherNameTxt += ", " + otherName2.getPart();
-                    // sometimes the legal last name is empty
-                    lastName = otherName2.getPart();
-                }
-            }
-            if (otherName.getNamePurpose() != null) {
-                otherNameTxt = Util.addLine(mapNamePurpose(otherName.getNamePurpose()) + ": ", otherNameTxt);
-            }
-        }
-        otherNameTxt = Util.addLine("", otherNameTxt);
-
-        String title = demo.getNames().getNamePrefix() != null ? demo.getNames().getNamePrefix().toString() : "";
-        String suffix = demo.getNames().getLastNameSuffix() != null ? demo.getNames().getLastNameSuffix().toString() : "";
-
-        patientName = lastName + "," + firstName;
-
-        // GENDER
-        String sex = demo.getGender() != null ? demo.getGender().toString() : "";
-        if (StringUtils.empty(sex)) {
-            err_data.add("Error! No Gender");
-        }
-        String birthDate = getCalDate(demo.getDateOfBirth(), timeShiftInDays);
-        if (StringUtils.empty(birthDate)) {
-            birthDate = null;
-            err_data.add("Error! No Date Of Birth");
-        }
-        String versionCode = "", hin = "", hc_type = "", hc_renew_date = "";
-        cdsDt.HealthCard healthCard = demo.getHealthCard();
-        if (healthCard != null) {
-            hin = StringUtils.noNull(healthCard.getNumber());
-            if (hin.equals("")) {
-                err_data.add("Error! No health card number");
-            }
-            hc_type = getProvinceCode(healthCard.getProvinceCode());
-            if (hc_type.equals("")) {
-                err_data.add("Error! No Province Code for health card");
-            }
-            versionCode = StringUtils.noNull(healthCard.getVersion());
-            hc_renew_date = getCalDate(healthCard.getExpirydate());
-        }
-
-        //Check duplicate
-        DemographicData dd = new DemographicData();
-        ArrayList<Demographic> demodup = null;
-        if (StringUtils.filled(hin)) demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
-        else demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
-        if (demodup.size() > 0) {
-            err_data.clear();
-            err_demo.add("Error! Patient " + patientName + " already exist! Not imported.");
+            omdCdsDocument = validateImport(xmlF, err_data);
+        } catch (Exception ex) {
+            // the file name can hold the patient's name, so only the error type is logged
+            logger.error("Error parsing an import XML file: " + ex.getClass().getSimpleName());
+            err_othe.add("XML file could not be parsed: " + xmlF.getName() + ": " + ex.getMessage());
+            /*
+             * any exception resulting from failure to parse XML file. Return and continue to the next file.
+             * This file will be skipped and the next file will be processed.
+             */
             return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
         }
 
-
-        String patient_status = null;
-        Demographics.PersonStatusCode personStatusCode = demo.getPersonStatusCode();
-        if (personStatusCode != null) {
-            if (personStatusCode.getPersonStatusAsEnum() != null) {
-                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.A)) patient_status = "AC";
-                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.I)) patient_status = "IN";
-                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.D)) patient_status = "DE";
-            } else if (personStatusCode.getPersonStatusAsPlainText() != null) {
-                patient_status = personStatusCode.getPersonStatusAsPlainText();
-            } else {
-                err_data.add("Error! No Person Status Code");
-            }
-        } else {
-            err_data.add("Error! No Person Status Code");
+        /*
+         *  This is an XML file that completely failed schema validation or
+         *  is not a valid OMD CDS document.
+         *  It can be skipped and the next file will be processed.
+         */
+        if (omdCdsDocument == null) {
+            return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
         }
 
-        EnrolmentHistory[] enrolments = new EnrolmentHistory[0];
-        if (demo.getEnrolment() != null) {
-            enrolments = demo.getEnrolment().getEnrolmentHistoryArray();
-        }
-        int enrolTotal = enrolments.length;
-        String[] roster_status = new String[enrolTotal],
-                roster_date = new String[enrolTotal],
-                term_date = new String[enrolTotal],
-                term_reason = new String[enrolTotal],
-                roster_enrolledTo = new String[enrolTotal];
+        PatientRecord patientRec = omdCdsDocument.getPatientRecord();
+        Demographics demo = patientRec.getDemographics();
 
-        String rosterInfo;
-        Calendar enrollDate, currentEnrollDate;
+        String uniqueSourceFileId = demo.getUniqueVendorIdSequence();
 
-        for (int i = 0; i < enrolTotal; i++) {
-            roster_status[i] = enrolments[i].getEnrollmentStatus() != null ? enrolments[i].getEnrollmentStatus().toString() : "";
-            if (roster_status[i].equals("1")) roster_status[i] = "RO";
-            else if (roster_status[i].equals("0")) roster_status[i] = "NR";
-            roster_date[i] = getCalDate(enrolments[i].getEnrollmentDate(), timeShiftInDays);
-            term_date[i] = getCalDate(enrolments[i].getEnrollmentTerminationDate(), timeShiftInDays);
-            if (enrolments[i].getTerminationReason() != null)
-                term_reason[i] = enrolments[i].getTerminationReason().toString();
-            if (enrolments[i].getEnrolledToPhysician() != null) {
-                EnrolledToPhysician enrolledToPhysician = enrolments[i].getEnrolledToPhysician();
-
-                HashMap<String, String> personName = getPersonName(enrolledToPhysician.getName());
-                String personOHIP = enrolledToPhysician.getOHIPPhysicianId();
-                if (StringUtils.empty(personName.get("firstname")))
-                    err_data.add("Error! No Enrolled To Physician first name");
-                if (StringUtils.empty(personName.get("lastname")))
-                    err_data.add("Error! No Enrolled To Physician last name");
-                if (StringUtils.empty(personOHIP)) err_data.add("Error! No Enrolled To Physician OHIP billing number");
-
-                roster_enrolledTo[i] = writeProviderData(personName.get("firstname"), personName.get("lastname"), personOHIP, null);
-            }
-
-            //Sort enrolments by date
-            if (enrolments[i].getEnrollmentDate() != null) currentEnrollDate = enrolments[i].getEnrollmentDate();
-            else if (enrolments[i].getEnrollmentTerminationDate() != null)
-                currentEnrollDate = enrolments[i].getEnrollmentTerminationDate();
-            else currentEnrollDate = null;
-
-            for (int j = i - 1; j >= 0; j--) {
-                if (enrolments[j].getEnrollmentDate() != null) enrollDate = enrolments[j].getEnrollmentDate();
-                else if (enrolments[j].getEnrollmentTerminationDate() != null)
-                    enrollDate = enrolments[j].getEnrollmentTerminationDate();
-                else break;
-
-                if (currentEnrollDate == null || currentEnrollDate.before(enrollDate)) {
-                    rosterInfo = roster_status[j];
-                    roster_status[j] = roster_status[i];
-                    roster_status[i] = rosterInfo;
-                    rosterInfo = roster_date[j];
-                    roster_date[j] = roster_date[i];
-                    roster_date[i] = rosterInfo;
-                    rosterInfo = term_date[j];
-                    term_date[j] = term_date[i];
-                    term_date[i] = rosterInfo;
-                    rosterInfo = term_reason[j];
-                    term_reason[j] = term_reason[i];
-                    term_reason[i] = rosterInfo;
-                    rosterInfo = roster_enrolledTo[j];
-                    roster_enrolledTo[j] = roster_enrolledTo[i];
-                    roster_enrolledTo[i] = rosterInfo;
-                }
+        cdsDt.HealthCard healthCard = demo.getHealthCard();
+        String hin = "";
+        if (healthCard != null) {
+            hin = StringUtils.noNull(healthCard.getNumber());
+            if (hin.isEmpty()) {
+                err_demo.add("Error! No health card number. File id " + uniqueSourceFileId);
             }
         }
 
-        String rosterStatus = null, rosterDate = null, termDate = null, termReason = null, rosterEnrolledTo = null;
-        if (enrolTotal > 0) {
-            rosterStatus = roster_status[enrolTotal - 1];
-            rosterDate = roster_date[enrolTotal - 1];
-            termDate = term_date[enrolTotal - 1];
-            termReason = term_reason[enrolTotal - 1];
-            rosterEnrolledTo = roster_enrolledTo[enrolTotal - 1];
-        }
-
-        String sin = StringUtils.noNull(demo.getSIN());
-
-        String chart_no = StringUtils.noNull(demo.getChartNumber());
-        String official_lang = null;
-        if (demo.getPreferredOfficialLanguage() != null) {
-            official_lang = demo.getPreferredOfficialLanguage().toString();
-            official_lang = official_lang.equals("ENG") ? "English" : official_lang;
-            official_lang = official_lang.equals("FRE") ? "French" : official_lang;
-        }
-
-        String spoken_lang = null;
-        if (demo.getPreferredSpokenLanguage() != null) {
-            spoken_lang = Util.convertCodeToLanguage(demo.getPreferredSpokenLanguage());
-            if (StringUtils.empty(spoken_lang))
-                err_data.add("Error! Cannot map spoken language code " + demo.getPreferredSpokenLanguage());
-        }
-
-        String dNote = StringUtils.noNull(demo.getNoteAboutPatient());
-        String uvID = demo.getUniqueVendorIdSequence();
-        String psDate = getCalDate(demo.getPersonStatusDate(), timeShiftInDays);
-        String extra = null;
-
-        if (StringUtils.filled(lastNameQualifier)) {
-            extra = Util.addLine(extra, "Lastname Qualifier: ", lastNameQualifier);
-        }
-
-        if (StringUtils.filled(firstNameQualifier)) {
-            extra = Util.addLine(extra, "Firstname Qualifier: ", firstNameQualifier);
-        }
-
-        if (StringUtils.filled(otherNameTxt)) {
-            extra = Util.addLine(extra, "Other name: ", otherNameTxt);
-        }
-
-        if (StringUtils.filled(suffix)) {
-            extra = Util.addLine(extra, "Lastname suffix: ", suffix);
-        }
-
-        if (StringUtils.filled(uvID)) {
-            extra = Util.addLine(extra, "Unique Vendor ID: ", uvID);
-        } else {
-            err_data.add("Error! No Unique Vendor ID Sequence");
-        }
-
-        String address = "", city = "", province = "", postalCode = "";
-        String residentialAddress = "", residentialCity = "", residentialProvince = "", residentialPostalCode = "";
-
-        if (demo.getAddressArray() != null) {
-            for (cdsDt.Address addr : demo.getAddressArray()) {
-                if (addr.getAddressType() == AddressType.M) {
-                    if (StringUtils.filled(addr.getFormatted())) {
-                        address = addr.getFormatted();
-                    } else {
-                        cdsDt.AddressStructured addrStr = addr.getStructured();
-                        if (addrStr != null) {
-                            address = StringUtils.noNull(addrStr.getLine1()) + StringUtils.noNull(addrStr.getLine2()) + StringUtils.noNull(addrStr.getLine3());
-                            city = StringUtils.noNull(addrStr.getCity());
-                            province = getCountrySubDivCode(addrStr.getCountrySubdivisionCode());
-                            cdsDt.PostalZipCode postalZip = addrStr.getPostalZipCode();
-                            if (postalZip != null) postalCode = StringUtils.noNull(postalZip.getPostalCode());
-                        }
-                    }
-                } else {
-
-                    //there's an address we don't support
-                    if (StringUtils.filled(addr.getFormatted())) {
-                        residentialAddress = addr.getFormatted();
-                        extra = Util.addLine(extra, "Residential Address: ", residentialAddress);
-                    } else {
-                        cdsDt.AddressStructured addrStr = addr.getStructured();
-                        if (addrStr != null) {
-                            residentialAddress = StringUtils.noNull(addrStr.getLine1()) + StringUtils.noNull(addrStr.getLine2()) + StringUtils.noNull(addrStr.getLine3());
-                            residentialCity = StringUtils.noNull(addrStr.getCity());
-                            residentialProvince = getCountrySubDivCode(addrStr.getCountrySubdivisionCode());
-                            cdsDt.PostalZipCode residentialPostalZip = addrStr.getPostalZipCode();
-                            if (residentialPostalZip != null)
-                                residentialPostalCode = StringUtils.noNull(residentialPostalZip.getPostalCode());
-
-                            extra = Util.addLine(extra, "Residential Address: ", residentialAddress);
-                            extra = Util.addLine(extra, "Residential City: ", residentialCity);
-                            extra = Util.addLine(extra, "Residential Province: ", residentialProvince);
-                            extra = Util.addLine(extra, "Residential Postal Code: ", residentialPostalCode);
-
-
-                        }
-
-                    }
-                }
-            }
-        }
-        cdsDt.PhoneNumber[] pn = demo.getPhoneNumberArray();
-        String workPhone = "", workExt = "", homePhone = "", homeExt = "", cellPhone = "", ext = "", patientPhone = "";
-        for (int i = 0; i < pn.length; i++) {
-            String phone = pn[i].getPhoneNumber();
-            if (StringUtils.empty(phone)) {
-                if (StringUtils.filled(pn[i].getNumber())) {
-                    String areaCode = StringUtils.filled(pn[i].getAreaCode()) ? "(" + pn[i].getAreaCode() + ")" : "";
-                    phone = areaCode + pn[i].getNumber();
-                }
-            }
-            if (StringUtils.filled(phone)) {
-                if (StringUtils.filled(pn[i].getExtension())) ext = pn[i].getExtension();
-                else if (StringUtils.filled(pn[i].getExchange())) ext = pn[i].getExchange();
-
-                if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.W) {
-                    workPhone = phone;
-                    workExt = ext;
-                } else if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.R) {
-                    homePhone = phone;
-                    homeExt = ext;
-                } else if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.C) {
-                    cellPhone = phone;
-                }
-            }
-        }
-
-        if (StringUtils.filled(homePhone)) patientPhone = homePhone + " " + homeExt;
-        else if (StringUtils.filled(workPhone)) patientPhone = workPhone + " " + workExt;
-        else if (StringUtils.filled(cellPhone)) patientPhone = cellPhone;
-        String email = StringUtils.noNull(demo.getEmail());
-
-        String primaryPhysician = "";
-        if (student == null) {
-            Demographics.PrimaryPhysician demoPrimaryPhysician = demo.getPrimaryPhysician();
-            if (demoPrimaryPhysician != null) {
-                HashMap<String, String> personName = getPersonName(demoPrimaryPhysician.getName());
-                String personOHIP = demoPrimaryPhysician.getOHIPPhysicianId();
-                if (StringUtils.empty(personName.get("firstname")))
-                    err_data.add("Error! No Primary Physician first name");
-                if (StringUtils.empty(personName.get("lastname")))
-                    err_data.add("Error! No Primary Physician last name");
-                if (StringUtils.empty(personOHIP)) err_data.add("Error! No Primary Physician OHIP billing number");
-                String personCPSO = demoPrimaryPhysician.getPrimaryPhysicianCPSO();
-                primaryPhysician = writeProviderData(personName.get("firstname"), personName.get("lastname"), personOHIP, personCPSO);
-            }
-            if (StringUtils.empty(primaryPhysician)) {
-                primaryPhysician = defaultProviderNo();
-                err_data.add("Error! No Primary Physician; patient assigned to \"doctor oscardoc\"");
-            }
-        } else {
-            primaryPhysician = student.getProviderNo();
-        }
-
+        // the birth date is shifted with the other dates, as the patient record stores it
+        String birthDate = Util.getCalDate(demo.getDateOfBirth(), timeShiftInDays);
         String year_of_birth = null;
         String month_of_birth = null;
         String date_of_birth = null;
-        if (birthDate != null) {
-            Date bDate = UtilDateUtilities.StringToDate(birthDate, "yyyy-MM-dd");
-            year_of_birth = UtilDateUtilities.DateToString(bDate, "yyyy");
-            month_of_birth = UtilDateUtilities.DateToString(bDate, "MM");
-            date_of_birth = UtilDateUtilities.DateToString(bDate, "dd");
+        if (StringUtils.filled(birthDate)) {
+            String[] birthDateParts = birthDate.split("-");
+            year_of_birth = birthDateParts[0];
+            month_of_birth = birthDateParts[1];
+            date_of_birth = birthDateParts[2];
+        } else {
+            err_demo.add("Error! No Date Of Birth. File id " + uniqueSourceFileId);
         }
 
-        DemographicAddResult demoRes = null;
-
-        //Check if Contact-only demographic exists
-        if (courseId == 0) {
-            // make the cell phone a home phone if home phone is not defined.
-            String phone = homePhone;
-            if (phone.isEmpty() || !cellPhone.isEmpty()) {
-                phone = cellPhone;
-            }
-            demographicNo = dd.getDemoNoByNamePhoneEmail(loggedInInfo, firstName, lastName, phone, workPhone, email);
-            demographic = dd.getDemographic(loggedInInfo, demographicNo);
-        }
-/*
-        if (demographic!=null && StringUtils.nullSafeEqualsIgnoreCase(demographic.getPatientStatus(), "Contact-only")) {
-        	//found contact-only demo, replace!
-        	SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd");
-            demographic.setTitle(title);
-            demographic.setMiddleNames(middleNames);
-            demographic.setAddress(address);
-            demographic.setCity(city);
-            demographic.setProvince(province);
-            demographic.setPostal(postalCode);
-            demographic.setYearOfBirth(year_of_birth);
-            demographic.setMonthOfBirth(month_of_birth);
-            demographic.setDateOfBirth(date_of_birth);
-            demographic.setHin(hin);
-            demographic.setVer(versionCode);
-            demographic.setRosterStatus(rosterStatus);
-            demographic.setRosterEnrolledTo(rosterEnrolledTo);
-
-            Date dDate;
-            try {
-            	dDate = formatter.parse(rosterDate);
-            }
-            catch( Exception e ) {
-            	dDate = null;
-            }
-
-            demographic.setRosterDate(dDate);
-
-
-            try {
-            	dDate = formatter.parse(termDate);
-            }
-            catch( Exception e ) {
-            	dDate = null;
-            }
-
-            demographic.setRosterTerminationDate(dDate);
-            demographic.setRosterTerminationReason(termReason);
-            demographic.setPatientStatus(patient_status);
-
-            try {
-            	dDate = formatter.parse(psDate);
-            }
-            catch( Exception e ) {
-            	dDate = null;
-            }
-
-            demographic.setPatientStatusDate(dDate);
-            demographic.setChartNo(chart_no);
-            demographic.setOfficialLanguage(official_lang);
-            demographic.setSpokenLanguage(spoken_lang);
-            demographic.setFamilyDoctor(primaryPhysician);
-            demographic.setSex(sex);
-            demographic.setHcType(hc_type);
-
-            try {
-            	dDate = formatter.parse(hc_renew_date);
-            }
-            catch( Exception e ) {
-            	dDate = null;
-            }
-
-            demographic.setHcRenewDate(dDate);
-            demographic.setSin(sin);
-            dd.setDemographic(loggedInInfo, demographic);
-            err_note.add("Replaced Contact-only patient "+patientName+" (Demo no="+demographicNo+")");
-
-        } else { //add patient!
-*/
-        demoRes = dd.addDemographic(loggedInInfo, title, lastName, firstName, middleNames, address, city, province, postalCode, residentialAddress, residentialCity, residentialProvince, residentialPostalCode, homePhone, workPhone, year_of_birth, month_of_birth, date_of_birth, hin, versionCode, rosterStatus, rosterDate, termDate, termReason, rosterEnrolledTo, patient_status, psDate, ""/*date_joined*/, chart_no, official_lang, spoken_lang, primaryPhysician, sex, ""/*end_date*/, ""/*eff_date*/, ""/*pcn_indicator*/, hc_type, hc_renew_date, ""/*family_doctor*/, email, ""/*alias*/, ""/*previousAddress*/, ""/*children*/, ""/*sourceOfIncome*/, ""/*citizenship*/, sin);
-        demographicNo = demoRes.getId();
-        /*        }
-
+        /*
+         * Check the current database for existing demographic record.
+         * Validate both HIN and DOB exactly. Missing data will result in a potential duplication.
+         * Confirm the demographic record has not been imported earlier by this process.
+         * If the patient already exists; update this existing record with the imported medical data.
          */
+        if (StringUtils.filled(hin)) {
+            existingDemographicNo = demographicManager.getDemographicNoByHinAndBirthDate(loggedInInfo, hin, year_of_birth, month_of_birth, date_of_birth);
+        }
 
-        if (StringUtils.filled(demographicNo)) {
-            //TODO: Course - Admit to student program
-
-            entries.put(PATIENTID + importNo, Integer.valueOf(demographicNo));
-
-            if (admitTo == null) {
-                insertIntoAdmission(demographicNo);
-            } else {
-                admissionManager.processAdmission(Integer.valueOf(demographicNo), student.getProviderNo(), admitTo, "", "batch import");
+        if (existingDemographicNo != null && existingDemographicNo > 0) {
+            // the admission lookup needs a real program; without one (the command line default "0")
+            // there is no admission to check, which is reported below as a missing admission
+            if (NumberUtils.toInt(programId, 0) > 0) {
+                admission = admissionManager.getCurrentAdmission(programId, existingDemographicNo);
             }
 
-            //Put enrolment history into demographicArchive
-            demographic = dd.getDemographic(loggedInInfo, demographicNo);
-            for (int i = 0; i < roster_status.length - 1; i++) {
-                DemographicArchive demographicArchive = archiveDemographic(demographic);
-                demographicArchive.setRosterStatus(roster_status[i]);
-                demographicArchive.setRosterDate(UtilDateUtilities.StringToDate(roster_date[i]));
-                demographicArchive.setRosterTerminationDate(UtilDateUtilities.StringToDate(term_date[i]));
-                demographicArchive.setRosterTerminationReason(term_reason[i]);
-                demographicArchive.setRosterEnrolledTo(roster_enrolledTo[i]);
-                demoArchiveDao.persist(demographicArchive);
+            // if the admission is null. That's a problem. An admission record is mandatory. The current patient record
+            // is corrupted.
+            if (admission == null) {
+                // the health number and the file name identify the patient, so they are not logged;
+                // the import page and log name the chart by its number instead of the health number
+                logger.error("Error! Admission record for a pre-existing patient is missing. Skipping the import file.");
+                err_demo.add("Error! Admission record for pre-existing patient (Demographic no=" + existingDemographicNo + ") is missing. Admission records are mandatory. Check system for errors. " +
+                        "Skipping import file to avoid potential duplication: " + xmlF.getName());
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
             }
 
-            //Patient notes
-            if (StringUtils.filled(dNote)) dd.addDemographiccust(demographicNo, dNote);
-
-            //to dumpsite: Extra demographic data
-            if (StringUtils.filled(extra)) {
-                extra = Util.addLine("imported.cms4.2011.06", extra);
-                if (!"imported.cms4.2011.06".equals(extra)) {
-                    CaseManagementNote dmNote = prepareCMNote("2", null);
-                    dmNote.setNote(extra);
-                    saveLinkNote(dmNote, CaseManagementNoteLink.DEMOGRAPHIC, Long.valueOf(demographicNo));
-                }
+            /*
+             * This demographic is pre-existing due to this transfer running previously.
+             * Cross-check with the unique import id to confirm it's a pre-existing import.
+             * Then skip it - otherwise a horrible duplication will occur.
+             */
+            String uniqueImportFileId = org.apache.commons.lang3.StringUtils.substringBetween(admission.getAdmissionNotes(), "<uniqueImportFileId>", "</uniqueImportFileId>");
+            if (uniqueImportFileId == null) {
+                uniqueImportFileId = "";
+            }
+            if (admission.isAdmissionFromTransfer() &&
+                    (uniqueImportFileId.equals(uniqueSourceFileId))) {
+                logger.warn("Warning! Patient already exists from a previous import attempt. Skipping the import file.");
+                err_demo.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists from previous import attempt! Confirm Admission records. Skipping import file " + xmlF.getName());
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
             }
 
-            if (!workExt.equals(""))
-                demographicExtDao.addKey(primaryPhysician, Integer.parseInt(demographicNo), "wPhoneExt", workExt);
-            if (!homeExt.equals(""))
-                demographicExtDao.addKey(primaryPhysician, Integer.parseInt(demographicNo), "hPhoneExt", homeExt);
-            if (!cellPhone.equals(""))
-                demographicExtDao.addKey(primaryPhysician, Integer.parseInt(demographicNo), "demo_cell", cellPhone);
-            if (courseId > 0)
-                demographicExtDao.addKey(primaryPhysician, Integer.parseInt(demographicNo), "course", String.valueOf(courseId));
+            /*
+             * Duplicate chart exists; this current demographic file will be the target
+             * for inserting medical data into.
+             */
+            demographicNo = existingDemographicNo + "";
+            demographic = demographicManager.getDemographic(loggedInInfo, demographicNo);
+            logger.warn("Warning! Patient already exists. Updating the existing demographic record with the import file.");
+            warnings.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists! Updating existing demographic record with file " + xmlF.getName());
+        }
 
-            PharmacyInfoDao pharmacyInfoDao = SpringUtils.getBean(PharmacyInfoDao.class);
-            DemographicPharmacyDao demographicPharmacyDao = SpringUtils.getBean(DemographicPharmacyDao.class);
+        // null demographic at this point confirms this patient is new. Create and insert a new demographic profile.
+        if (demographic == null) {
+            demographic = createDemographic(loggedInInfo, demo, hin, year_of_birth, month_of_birth, date_of_birth,
+                    err_demo, warnings, timeShiftInDays);
+            demographicNo = demographic.getDemographicNo() + "";
+        }
 
-            if (demo.getPreferredPharmacy() != null) {
-                PreferredPharmacy pp = demo.getPreferredPharmacy();
+        entries.put(PATIENTID + importNo, Integer.parseInt(demographicNo));
 
-                PharmacyInfo pi = new PharmacyInfo();
-                pi.setName(pp.getName());
-                pi.setEmail(pp.getEmailAddress());
-                if (pp.getPhoneNumber() != null) {
-                    pi.setPhone1(pp.getPhoneNumber().getPhoneNumber().replaceAll("\\-", ""));
-                }
-                if (pp.getFaxNumber() != null) {
-                    pi.setFax(pp.getFaxNumber().getPhoneNumber().replaceAll("\\-", ""));
-                }
-                if (pp.getAddress() != null) {
-                    cdsDt.AddressStructured addrStr = pp.getAddress().getStructured();
-                    if (addrStr != null) {
-                        pi.setAddress((StringUtils.noNull(addrStr.getLine1()) + " " + StringUtils.noNull(addrStr.getLine2()) + " " + StringUtils.noNull(addrStr.getLine3())).trim());
-                        pi.setCity(StringUtils.noNull(addrStr.getCity()));
-                        pi.setProvince(getCountrySubDivCode(addrStr.getCountrySubdivisionCode()));
-                        cdsDt.PostalZipCode postalZip = addrStr.getPostalZipCode();
-                        if (postalZip != null) pi.setPostalCode(StringUtils.noNull(postalZip.getPostalCode()));
-                    }
+        patientName = demographic.getFormattedName();
 
-                }
-                pi.setStatus('1');
-                pi.setNotes("");
-                pi.setServiceLocationIdentifier("");
-                pharmacyInfoDao.persist(pi);
+        if (demo.getPreferredPharmacy() != null) {
+            PreferredPharmacy pp = demo.getPreferredPharmacy();
 
-                DemographicPharmacy dp = new DemographicPharmacy();
-                dp.setPharmacyId(pi.getId());
-                dp.setDemographicNo(Integer.parseInt(demographicNo));
-                dp.setAddDate(new Date());
-                dp.setPreferredOrder(1);
-                dp.setStatus("1");
-
-                demographicPharmacyDao.persist(dp);
+            PharmacyInfo pi = new PharmacyInfo();
+            pi.setName(pp.getName());
+            pi.setEmail(pp.getEmailAddress());
+            if (pp.getPhoneNumber() != null) {
+                pi.setPhone1(pp.getPhoneNumber().getPhoneNumber().replaceAll("\\-", ""));
             }
-
-            ContactDao contactDao1 = SpringUtils.getBean(ContactDao.class);
-
-            if (demo.getReferredPhysician() != null) {
-                Contact c = new Contact();
-                c.setFirstName(demo.getReferredPhysician().getFirstName());
-                c.setLastName(demo.getReferredPhysician().getLastName());
-                contactDao1.persist(c);
-
-                DemographicContact demoContact = new DemographicContact();
-                demoContact.setCreated(new Date());
-                demoContact.setUpdateDate(new Date());
-                demoContact.setDemographicNo(Integer.valueOf(demographicNo));
-                demoContact.setContactId(c.getId().toString());
-                demoContact.setType(2); //should be "type" - display problem
-                demoContact.setCategory("professional");
-                demoContact.setRole("Referring Doctor");
-                demoContact.setCreator(loggedInInfo.getLoggedInProviderNo());
-                contactDao.persist(demoContact);
+            if (pp.getFaxNumber() != null) {
+                pi.setFax(pp.getFaxNumber().getPhoneNumber().replaceAll("\\-", ""));
+            }
+            if (pp.getAddress() != null) {
+                cdsDt.AddressStructured addrStr = pp.getAddress().getStructured();
+                if (addrStr != null) {
+                    pi.setAddress((StringUtils.noNull(addrStr.getLine1()) + " " + StringUtils.noNull(addrStr.getLine2()) + " " + StringUtils.noNull(addrStr.getLine3())).trim());
+                    pi.setCity(StringUtils.noNull(addrStr.getCity()));
+                    pi.setProvince(getCountrySubDivCode(addrStr.getCountrySubdivisionCode()));
+                    cdsDt.PostalZipCode postalZip = addrStr.getPostalZipCode();
+                    if (postalZip != null) pi.setPostalCode(StringUtils.noNull(postalZip.getPostalCode()));
+                }
 
             }
+            pi.setStatus('1');
+            pi.setNotes("");
+            pi.setServiceLocationIdentifier("");
+            pharmacyInfoDao.persist(pi);
 
-            if (demo.getFamilyPhysician() != null) {
-                Contact c = new Contact();
-                c.setFirstName(demo.getFamilyPhysician().getFirstName());
-                c.setLastName(demo.getFamilyPhysician().getLastName());
-                contactDao.persist(c);
+            DemographicPharmacy dp = new DemographicPharmacy();
+            dp.setPharmacyId(pi.getId());
+            dp.setDemographicNo(Integer.parseInt(demographicNo));
+            dp.setAddDate(new Date());
+            dp.setPreferredOrder(1);
+            dp.setStatus("1");
 
-                DemographicContact demoContact = new DemographicContact();
-                demoContact.setCreated(new Date());
-                demoContact.setUpdateDate(new Date());
-                demoContact.setDemographicNo(Integer.valueOf(demographicNo));
-                demoContact.setContactId(c.getId().toString());
-                demoContact.setType(2); //should be "type" - display problem
-                demoContact.setCategory("professional");
-                demoContact.setRole("Family Doctor");
-                demoContact.setCreator(loggedInInfo.getLoggedInProviderNo());
-                contactDao.persist(demoContact);
-            }
+            demographicPharmacyDao.persist(dp);
+        }
 
-            //Demographic Contacts
-/*
-            Demographics.Contact[] contt = demo.getContactArray();
-            for (int i=0; i<contt.length; i++) {
-                HashMap<String,String> contactName = getPersonName(contt[i].getName());
-                String cFirstName = StringUtils.noNull(contactName.get("firstname"));
-                String cLastName  = StringUtils.noNull(contactName.get("lastname"));
-                String cEmail = StringUtils.noNull(contt[i].getEmailAddress());
+        if (demo.getReferredPhysician() != null) {
+            Contact c = new Contact();
+            c.setFirstName(demo.getReferredPhysician().getFirstName());
+            c.setLastName(demo.getReferredPhysician().getLastName());
+            contactDao1.persist(c);
 
-                pn = contt[i].getPhoneNumberArray();
-                workPhone=""; workExt=""; homePhone=""; homeExt=""; cellPhone=""; ext="";
-                for (int j=0; j<pn.length; j++) {
-                    String phone = pn[j].getPhoneNumber();
-                    if (phone==null) {
-                        if (pn[j].getNumber()!=null) {
-                            if (pn[j].getAreaCode()!=null) phone = pn[j].getAreaCode()+"-"+pn[j].getNumber();
-                            else phone = pn[j].getNumber();
-                        }
-                    }
-                    if (phone!=null) {
-                        if (pn[j].getExtension()!=null) ext = pn[j].getExtension();
-                        else if (pn[j].getExchange()!=null) ext = pn[j].getExchange();
+            DemographicContact demoContact = new DemographicContact();
+            demoContact.setCreated(new Date());
+            demoContact.setUpdateDate(new Date());
+            demoContact.setDemographicNo(Integer.parseInt(demographicNo));
+            demoContact.setContactId(c.getId().toString());
+            demoContact.setType(2); //should be "type" - display problem
+            demoContact.setCategory("professional");
+            demoContact.setRole("Referring Doctor");
+            demoContact.setCreator(loggedInInfo.getLoggedInProviderNo());
+            contactDao.persist(demoContact);
+        }
 
-                        if (pn[j].getPhoneNumberType()==cdsDt.PhoneNumberType.W) {
-                            workPhone = phone;
-                            workExt   = ext;
-                        } else if (pn[j].getPhoneNumberType()==cdsDt.PhoneNumberType.R) {
-                            homePhone = phone;
-                            homeExt   = ext;
-                        } else if (pn[j].getPhoneNumberType()==cdsDt.PhoneNumberType.C) {
-                            cellPhone = phone;
-                        }
-                    }
-                }
+        if (demo.getFamilyPhysician() != null) {
+            Contact c = new Contact();
+            c.setFirstName(demo.getFamilyPhysician().getFirstName());
+            c.setLastName(demo.getFamilyPhysician().getLastName());
+            contactDao.persist(c);
 
-                String contactNote = StringUtils.noNull(contt[i].getNote());
-                String cDemoNo = dd.getDemoNoByNamePhoneEmail(loggedInInfo, cFirstName, cLastName, homePhone, workPhone, cEmail);
-                String cPatient = cLastName+","+cFirstName;
-                if (StringUtils.empty(cDemoNo)) {   //add new demographic as contact
-                    psDate = UtilDateUtilities.DateToString(new Date(),"yyyy-MM-dd");
-                    demoRes = dd.addDemographic(loggedInInfo, "", cLastName, cFirstName,"" , "", "", "", "","","","","",
-                    			homePhone, workPhone, "", "", "", "", "", "", "", "", "",null,
-                    			"Contact-only", psDate, "", "", "", "", "",
-                    			"F", "", "", "", "", "", "",
-                    			cEmail, "", "", "", "", "", "", "");
-                	cDemoNo = demoRes.getId();
-                    err_note.add("Contact-only patient "+cPatient+" (Demo no="+cDemoNo+") created");
+            DemographicContact demoContact = new DemographicContact();
+            demoContact.setCreated(new Date());
+            demoContact.setUpdateDate(new Date());
+            demoContact.setDemographicNo(Integer.parseInt(demographicNo));
+            demoContact.setContactId(c.getId().toString());
+            demoContact.setType(2); //should be "type" - display problem
+            demoContact.setCategory("professional");
+            demoContact.setRole("Family Doctor");
+            demoContact.setCreator(loggedInInfo.getLoggedInProviderNo());
+            contactDao.persist(demoContact);
+        }
 
-                    if (!workExt.equals("")) demographicExtDao.addKey("", Integer.parseInt(cDemoNo), "wPhoneExt", workExt);
-                    if (!homeExt.equals("")) demographicExtDao.addKey("", Integer.parseInt(cDemoNo), "hPhoneExt", homeExt);
-                    if (!cellPhone.equals("")) demographicExtDao.addKey("", Integer.parseInt(cDemoNo), "demo_cell", cellPhone);
-                }
-                insertIntoAdmission(cDemoNo);
-
-                cdsDt.PurposeEnumOrPlainText[] contactPurposes = contt[i].getContactPurposeArray();
-                String sdm="", emc="", cPurpose=null;
-                String[] rel = new String[contactPurposes.length];
-
-                for (int j=0; j<contactPurposes.length; j++) {
-                    cPurpose = contactPurposes[j].getPurposeAsPlainText();
-                    if (cPurpose==null) cPurpose = contactPurposes[j].getPurposeAsEnum().toString();
-                    if (cPurpose!=null) cPurpose = cPurpose.trim();
-                    else continue;
-
-                    if (cPurpose.equals("EC") || cPurpose.equalsIgnoreCase("emergency contact"))
-                    	emc = "true";
-                    else if (cPurpose.equals("SDM") || cPurpose.equalsIgnoreCase("substitute decision maker"))
-                    	sdm = "true";
-                    else if (cPurpose.equals("NK")) rel[j] = "Next of Kin";
-                    else if (cPurpose.equals("AS")) rel[j] = "Administrative Staff";
-                    else if (cPurpose.equals("CG")) rel[j] = "Care Giver";
-                    else if (cPurpose.equals("PA")) rel[j] = "Power of Attorney";
-                    else if (cPurpose.equals("IN")) rel[j] = "Insurance";
-                    else if (cPurpose.equals("GT")) rel[j] = "Guarantor";
-                    else if (cPurpose.equals("O")) rel[j] = "Other";
-                    else {
-                        rel[j] = cPurpose;
-                    }
-                }
-
-                if (StringUtils.filled(cDemoNo)) {
-                	if (oscarProperties.isPropertyActive("NEW_CONTACTS_UI")) {
-                        for (int j=0; j<rel.length; j++) {
-                        	if (rel[j]==null) continue;
-
-                            DemographicContact demoContact = new DemographicContact();
-                            demoContact.setCreated(new Date());
-                            demoContact.setUpdateDate(new Date());
-                            demoContact.setDemographicNo(Integer.valueOf(demographicNo));
-                            demoContact.setContactId(cDemoNo);
-                            demoContact.setType(1); //should be "type" - display problem
-                            demoContact.setCategory("personal");
-                        	demoContact.setRole(rel[j]);
-                            demoContact.setEc(emc);
-                            demoContact.setSdm(sdm);
-                            demoContact.setNote(contactNote);
-                            demoContact.setCreator(loggedInInfo.getLoggedInProviderNo());
-                        	contactDao.persist(demoContact);
-
-                        	//clear emc, sdm, contactNote after 1st save
-                        	emc = "";
-                        	sdm = "";
-                        	contactNote = "";
-                        }
-                	} else {
-				        Facility facility = (Facility) request.getSession().getAttribute(SessionConstants.CURRENT_FACILITY);
-				        Integer facilityId = null;
-				        if (facility!=null) facilityId = facility.getId();
-
-				        for (int j=0; j<rel.length; j++) {
-				        	if (rel[j]==null) continue;
-
-							DemographicRelationship demoRel = new DemographicRelationship();
-							demoRel.addDemographicRelationship(demographicNo, cDemoNo, rel[j], sdm.equals("true"), emc.equals("true"), contactNote, admProviderNo, facilityId);
-
-                        	//clear emc, sdm, contactNote after 1st save
-                        	emc = "";
-                        	sdm = "";
-                        	contactNote = "";
-				        }
-                	}
-                }
-            }
-*/
+        // MEDICAL DATA
             Set<CaseManagementIssue> scmi = null;    //Declare a set for CaseManagementIssues
             //PERSONAL HISTORY
             PersonalHistory[] pHist = patientRec.getPersonalHistoryArray();
@@ -1598,8 +1286,13 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         stringBuilder.append(dataElement.getName()).append(": ");  //not prepending the phrase "Personal History" unnecessarily
                     stringBuilder.append(dataElement.getContent()).append("\n");
                 }
-                if (stringBuilder.capacity() > 0) {
+                if (stringBuilder.length() > 0) {
                     socialHist = stringBuilder.toString();
+                }
+
+                Date enteredDate = extractDateFromResidual(residualInformation);
+                if (enteredDate != null) {
+                    cmNote.setObservation_date(enteredDate);
                 }
 
                 cmNote.setNote(socialHist);
@@ -1607,12 +1300,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(PERSONALHISTORY);
 
-                //to dumpsite
-                socialHist = Util.addLine("imported.cms4.2011.06", socialHist);
-                Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                cmNote.setNote(socialHist);
-                saveLinkNote(hostNoteId, cmNote);
             }
 
             //FAMILY HISTORY
@@ -1635,46 +1322,42 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         familyHist = fHist[i].getDiagnosisProcedureCode().getStandardCodeDescription();
                     }
                 }
-                if (StringUtils.empty(familyHist)) familyHist = "Imported Family History";
-                cmNote.setNote(familyHist);
+                familyHist = StringUtils.noNull(familyHist);
+                familyHist += fHist[i].getRelationship() != null ? "\n" + fHist[i].getRelationship() : "";
+                familyHist += fHist[i].getNotes() != null ? "\n" + fHist[i].getNotes() : "";
+
+                cdsDt.ResidualInformation residualInfo = fHist[i].getResidualInfo();
+                if (residualInfo != null) {
+                    Date enteredDate = extractDateFromResidual(residualInfo);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(familyHist.trim())) {
+                    familyHist = "Imported Family History";
+                }
+
+                cmNote.setNote(familyHist.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(FAMILYHISTORY);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = StringUtils.noNull(fHist[i].getNotes());
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                /*
-                String summary = fHist[i].getCategorySummaryLine();
-                if (StringUtils.empty(summary)) {
-                        err_summ.add("No Summary for Family History ("+(i+1)+")");
-                }
-                dump = Util.addLine(dump, summary);
-                */
-                //String diagCode = getCode(fHist[i].getDiagnosisProcedureCode(),"Diagnosis/Procedure");
-                //dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(fHist[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
                 cme.setNoteId(hostNoteId);
                 if (fHist[i].getStartDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.STARTDATE);
-                    cme.setDateValue(dateFPtoDate(fHist[i].getStartDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(fHist[i].getStartDate()));
+                    cme.setDateValue(Util.dateFPtoDate(fHist[i].getStartDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(fHist[i].getStartDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
-                //TODO refactor code. Entire process fails if exception thrown due to bad data. It would be better to handle the exception.
+                /*
+                 * a bad age at onset fails when the incoming file is being passed through
+                 * validation.  The code will never get this far.
+                 */
                 if (fHist[i].getAgeAtOnset() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.AGEATONSET);
                     cme.setDateValue((Date) null);
@@ -1722,57 +1405,51 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         medicalHist = pHealth[i].getDiagnosisProcedureCode().getStandardCodeDescription();
                     }
                 }
-                if (StringUtils.empty(medicalHist)) medicalHist = "Imported Medical History";
-                cmNote.setNote(medicalHist);
+                medicalHist = StringUtils.noNull(medicalHist);
+                medicalHist += (pHealth[i].getNotes() != null && !pHealth[i].getNotes().isEmpty()) ? "\n" + pHealth[i].getNotes() : "";
+
+                /*
+                 * try our best to extract the date from the residual information
+                 * It seems that some EMR's love to customize using the ResidualInformation tag
+                 */
+                cdsDt.ResidualInformation residualInfo = pHealth[i].getResidualInfo();
+                if (residualInfo != null) {
+                    Date enteredDate = extractDateFromResidual(residualInfo);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(medicalHist.trim())) {
+                    medicalHist = "Imported Medical History";
+                }
+
+                cmNote.setNote(medicalHist.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
-                addOneEntry(FAMILYHISTORY);
+                addOneEntry(PASTHEALTH);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = pHealth[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
-
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                /*
-                String summary = pHealth[i].getCategorySummaryLine();
-                if (StringUtils.empty(summary)) {
-                    err_summ.add("No Summary for Past Health ("+(i+1)+")");
-                }
-                dump = Util.addLine(dump, summary);
-                */
-                String diagCode = isICD9(pHealth[i].getDiagnosisProcedureCode()) || isICD9CM(pHealth[i].getDiagnosisProcedureCode()) || isICD10(pHealth[i].getDiagnosisProcedureCode()) ? null : getCode(pHealth[i].getDiagnosisProcedureCode(), "Diagnosis/Procedure");
-                dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(pHealth[i].getResidualInfo()));
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
                 cme.setNoteId(hostNoteId);
                 if (pHealth[i].getOnsetOrEventDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.STARTDATE);
-                    cme.setDateValue(dateFPtoDate(pHealth[i].getOnsetOrEventDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(pHealth[i].getOnsetOrEventDate()));
+                    cme.setDateValue(Util.dateFPtoDate(pHealth[i].getOnsetOrEventDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(pHealth[i].getOnsetOrEventDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (pHealth[i].getProcedureDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.PROCEDUREDATE);
-                    cme.setDateValue(dateFPtoDate(pHealth[i].getProcedureDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(pHealth[i].getProcedureDate()));
+                    cme.setDateValue(Util.dateFPtoDate(pHealth[i].getProcedureDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(pHealth[i].getProcedureDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (pHealth[i].getResolvedDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.RESOLUTIONDATE);
-                    cme.setDateValue(dateFPtoDate(pHealth[i].getResolvedDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(pHealth[i].getResolvedDate()));
+                    cme.setDateValue(Util.dateFPtoDate(pHealth[i].getResolvedDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(pHealth[i].getResolvedDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (pHealth[i].getLifeStage() != null) {
@@ -1814,36 +1491,27 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         ongConcerns = probList[i].getProblemDescription();
                     }
                 }
-                if (StringUtils.empty(ongConcerns)) ongConcerns = "Imported Concern";
-                cmNote.setNote(ongConcerns);
+                ongConcerns = StringUtils.noNull(ongConcerns);
+                ongConcerns += probList[i].getNotes() != null ? "\n" + probList[i].getNotes() : "";
+
+                ResidualInformation residualInformation = probList[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(ongConcerns.trim())) {
+                    ongConcerns = "Imported Concern";
+                }
+
+                cmNote.setNote(ongConcerns.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(PROBLEMLIST);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = probList[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
-
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                    /*
-                    String summary = probList[i].getCategorySummaryLine();
-                    if (StringUtils.empty(summary)) {
-                            err_summ.add("No Summary for Problem List ("+(i+1)+")");
-                    }
-                    dump = Util.addLine(dump, summary);
-                    */
-                String diagCode = isICD9(probList[i].getDiagnosisCode()) || isICD9CM(probList[i].getDiagnosisCode()) || isICD10(probList[i].getDiagnosisCode()) ? null : getCode(probList[i].getDiagnosisCode(), "Diagnosis");
-                dump = Util.addLine(dump, diagCode);
-                dump = Util.addLine(dump, getResidual(probList[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
@@ -1856,14 +1524,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
                 if (probList[i].getOnsetDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.STARTDATE);
-                    cme.setDateValue(dateFPtoDate(probList[i].getOnsetDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(probList[i].getOnsetDate()));
+                    cme.setDateValue(Util.dateFPtoDate(probList[i].getOnsetDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(probList[i].getOnsetDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (probList[i].getResolutionDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.RESOLUTIONDATE);
-                    cme.setDateValue(dateFPtoDate(probList[i].getResolutionDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(probList[i].getResolutionDate()));
+                    cme.setDateValue(Util.dateFPtoDate(probList[i].getResolutionDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(probList[i].getResolutionDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (StringUtils.filled(probList[i].getProblemStatus())) {
@@ -1889,47 +1557,41 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 //main field
                 String riskFactors = rFactors[i].getRiskFactor();
-                if (StringUtils.empty(riskFactors)) riskFactors = "Imported Risk Factor";
-                cmNote.setNote(riskFactors);
+                riskFactors = StringUtils.noNull(riskFactors);
+                riskFactors += rFactors[i].getNotes() != null ? "\n" + rFactors[i].getNotes() : "";
+
+                ResidualInformation residualInformation = rFactors[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
+                if (StringUtils.empty(riskFactors.trim())) {
+                    riskFactors = "Imported Risk Factor";
+                }
+
+                cmNote.setNote(riskFactors.trim());
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(RISKFACTOR);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = rFactors[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                    /*
-                    String summary = rFactors[i].getCategorySummaryLine();
-                    if (StringUtils.empty(summary)) {
-                        err_summ.add("No Summary for Risk Factors ("+(i+1)+")");
-                    }
-                    dump = Util.addLine(dump, summary);
-                    */
-                dump = Util.addLine(dump, getResidual(rFactors[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
                 cme.setNoteId(hostNoteId);
                 if (rFactors[i].getStartDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.STARTDATE);
-                    cme.setDateValue(dateFPtoDate(rFactors[i].getStartDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(rFactors[i].getStartDate()));
+                    cme.setDateValue(Util.dateFPtoDate(rFactors[i].getStartDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(rFactors[i].getStartDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (rFactors[i].getEndDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.RESOLUTIONDATE);
-                    cme.setDateValue(dateFPtoDate(rFactors[i].getEndDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(rFactors[i].getEndDate()));
+                    cme.setDateValue(Util.dateFPtoDate(rFactors[i].getEndDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(rFactors[i].getEndDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (rFactors[i].getAgeOfOnset() != null) {
@@ -1965,46 +1627,37 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     err_data.add("Error! No Alert Description (" + (i + 1) + ")");
                     reminders = "Imported Alert";
                 }
+
+                reminders += alerts[i].getNotes() != null ? "\n" + alerts[i].getNotes() : "";
+
+                ResidualInformation residualInformation = alerts[i].getResidualInfo();
+                if (residualInformation != null) {
+                    Date enteredDate = extractDateFromResidual(residualInformation);
+                    if (enteredDate != null) {
+                        cmNote.setObservation_date(enteredDate);
+                    }
+                }
+
                 cmNote.setNote(reminders);
                 caseManagementManager.saveNoteSimple(cmNote);
                 addOneEntry(ALERT);
 
                 //annotation
                 Long hostNoteId = cmNote.getId();
-                cmNote = prepareCMNote("2", null);
-                String note = alerts[i].getNotes();
-                cmNote.setNote(note);
-                saveLinkNote(hostNoteId, cmNote);
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                    /*
-                    String summary = alerts[i].getCategorySummaryLine();
-                    if (StringUtils.empty(summary)) {
-                            err_summ.add("No Summary for Alerts & Special Needs ("+(i+1)+")");
-                    }
-                    dump = Util.addLine(dump, summary);
-                    */
-                dump = Util.addLine(dump, getResidual(alerts[i].getResidualInfo()));
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
-                    saveLinkNote(hostNoteId, cmNote);
-                }
 
                 //extra fields
                 CaseManagementNoteExt cme = new CaseManagementNoteExt();
                 cme.setNoteId(hostNoteId);
                 if (alerts[i].getDateActive() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.STARTDATE);
-                    cme.setDateValue(dateFPtoDate(alerts[i].getDateActive(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(alerts[i].getDateActive()));
+                    cme.setDateValue(Util.dateFPtoDate(alerts[i].getDateActive(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(alerts[i].getDateActive()));
                     caseManagementManager.saveNoteExt(cme);
                 }
                 if (alerts[i].getEndDate() != null) {
                     cme.setKeyVal(CaseManagementNoteExt.RESOLUTIONDATE);
-                    cme.setDateValue(dateFPtoDate(alerts[i].getEndDate(), timeShiftInDays));
-                    cme.setValue(dateFPGetPartial(alerts[i].getEndDate()));
+                    cme.setDateValue(Util.dateFPtoDate(alerts[i].getEndDate(), timeShiftInDays));
+                    cme.setValue(Util.dateFPGetPartial(alerts[i].getEndDate()));
                     caseManagementManager.saveNoteExt(cme);
                 }
             }
@@ -2019,14 +1672,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 reaction = StringUtils.noNull(aaReactArray[i].getReaction());
                 description = StringUtils.noNull(aaReactArray[i].getOffendingAgentDescription());
-                entryDate = dateFPtoString(aaReactArray[i].getRecordedDate(), timeShiftInDays);
-                startDate = dateFPtoString(aaReactArray[i].getStartDate(), timeShiftInDays);
+                entryDate = Util.dateFPtoString(aaReactArray[i].getRecordedDate(), timeShiftInDays);
+                startDate = Util.dateFPtoString(aaReactArray[i].getStartDate(), timeShiftInDays);
                 if (aaReactArray[i].getLifeStage() != null) lifeStage = aaReactArray[i].getLifeStage().toString();
 
                 if (StringUtils.empty(entryDate)) entryDate = null;
-                else entryDateFormat = dateFPGetPartial(aaReactArray[i].getRecordedDate());
+                else entryDateFormat = Util.dateFPGetPartial(aaReactArray[i].getRecordedDate());
                 if (StringUtils.empty(startDate)) startDate = null;
-                else startDateFormat = dateFPGetPartial(aaReactArray[i].getStartDate());
+                else startDateFormat = Util.dateFPGetPartial(aaReactArray[i].getStartDate());
 
                 if (aaReactArray[i].getCode() != null)
                     regionalId = StringUtils.noNull(aaReactArray[i].getCode().getCodeValue());
@@ -2074,29 +1727,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 //annotation
                 String note = StringUtils.noNull(aaReactArray[i].getNotes());
-                CaseManagementNote cmNote = prepareCMNote("2", null);
-                cmNote.setNote(note);
-                saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                    /*
-                    String summary = aaReactArray[i].getCategorySummaryLine();
-                    if (StringUtils.empty(summary)) {
-                        err_summ.add("No Summary for Allergies & Adverse Reactions ("+(i+1)+")");
-                    }
-                    dump = Util.addLine(dump, summary);
-                    */
-                dump = Util.addLine(dump, alg_extra);
-                dump = Util.addLine(dump, getResidual(aaReactArray[i].getResidualInfo()));
-                if (aaReactArray[i].getReactionType() != null)
-                    dump = Util.addLine(dump, "Reaction Type=" + aaReactArray[i].getReactionType().toString()); //conditional added because some imports are missing this information and results in NPE
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
+                if (StringUtils.filled(note)) {
+                    CaseManagementNote cmNote = prepareCMNote("1", null);
+                    String heading = Util.addHeading("imported.CDS.5", "Allergy Note", description);
+                    heading = Util.addLine(heading, note);
+                    cmNote.setObservation_date(entryDateDate);
+                    cmNote.setNote(heading);
                     saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
                 }
+
             }
 
 
@@ -2105,23 +1744,50 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             for (int i = 0; i < medArray.length; i++) {
                 String duration, quantity, dosage, special;
                 Drug drug = new Drug();
-                drug.setCreateDate(new Date());
-                drug.setWrittenDate(dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
-                String writtenDateFormat = dateFPGetPartial(medArray[i].getPrescriptionWrittenDate());
 
-                drug.setRxDate(dateFPtoDate(medArray[i].getStartDate(), timeShiftInDays));
+                drug.setWrittenDate(Util.dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
+                String writtenDateFormat = Util.dateFPGetPartial(medArray[i].getPrescriptionWrittenDate());
 
+                drug.setRxDate(Util.dateFPtoDate(medArray[i].getStartDate(), timeShiftInDays));
 
-                if (medArray[i].getStartDate() == null) drug.setRxDate(drug.getWrittenDate());
+                drug.setCreateDate(drug.getWrittenDate());
+
+                if (drug.getRxDate() == null) {
+                    drug.setRxDate(drug.getWrittenDate());
+                }
+
+                // The Rx record page formats the create date, so it must never be empty
+                if (drug.getCreateDate() == null) {
+                    drug.setCreateDate(drug.getRxDate() != null ? drug.getRxDate() : new Date());
+                }
+
+                drug.setDuration("");
+                drug.setDurUnit("");
 
                 duration = medArray[i].getDuration();
                 if (StringUtils.filled(duration)) {
                     duration = duration.trim();
-                    if (duration.endsWith("days")) duration = Util.leadingNum(duration);
+
+                    drug.setDurUnit("D");
+
+                    // Singular and capitalised units too, so "1 Month" is not read as 1 day
+                    String durationText = duration.toLowerCase();
+                    if (durationText.endsWith("months") || durationText.endsWith("month")) {
+                        drug.setDurUnit("M");
+                    }
+                    if (durationText.endsWith("weeks") || durationText.endsWith("week")) {
+                        drug.setDurUnit("W");
+                    }
+                    if (durationText.endsWith("years") || durationText.endsWith("year")) {
+                        drug.setDurUnit("Y");
+                    }
+                    duration = Util.leadingNum(duration);
                     if (NumberUtils.isDigits(duration)) {
                         drug.setDuration(duration);
-                        drug.setDurUnit("D");
-                    } else err_data.add("Error! Invalid Duration [" + medArray[i].getDuration() + "] for Medications");
+                    } else {
+                        err_data.add("Error! Invalid Duration [" + medArray[i].getDuration() + "] for Medications");
+                        duration = "";
+                    }
                 }
 
                 quantity = medArray[i].getQuantity();
@@ -2134,8 +1800,24 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 Calendar endDate = Calendar.getInstance();
                 endDate.setTime(drug.getRxDate());
-                if (StringUtils.filled(duration))
-                    endDate.add(Calendar.DAY_OF_YEAR, Integer.valueOf(duration) + timeShiftInDays);
+                if (StringUtils.filled(duration)) {
+                    switch (drug.getDurUnit()) {
+                        case "W":
+                            endDate.add(Calendar.DAY_OF_YEAR, (Integer.parseInt(duration) * 7 + timeShiftInDays));
+                            break;
+                        case "M":
+                            endDate.add(Calendar.MONTH, Integer.parseInt(duration));
+                            endDate.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
+                            break;
+                        case "Y":
+                            endDate.add(Calendar.YEAR, Integer.parseInt(duration));
+                            endDate.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
+                            break;
+                        default:
+                            endDate.add(Calendar.DAY_OF_YEAR, (Integer.parseInt(duration) + timeShiftInDays));
+                            break;
+                    }
+                }
                 drug.setEndDate(endDate.getTime());
 
                 String freq = StringUtils.noNull(medArray[i].getFrequency());
@@ -2157,15 +1839,23 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 drug.setPastMed(getYN(medArray[i].getPastMedications()).equals("Yes"));
                 drug.setPatientCompliance(getBoolean(medArray[i].getPatientCompliance()));
 
-                if (NumberUtils.isDigits(medArray[i].getNumberOfRefills()))
+                if (NumberUtils.isDigits(medArray[i].getNumberOfRefills())) {
                     drug.setRepeat(Integer.valueOf(medArray[i].getNumberOfRefills()));
+                }
                 duration = medArray[i].getRefillDuration();
                 if (StringUtils.filled(duration)) {
+
                     duration = duration.trim();
-                    if (duration.endsWith("days")) duration = Util.leadingNum(duration);
-                    if (NumberUtils.isDigits(duration)) drug.setRefillDuration(Integer.valueOf(duration));
-                    else
+
+                    // we can only accommodate days
+                    if (duration.endsWith("days")) {
+                        duration = Util.leadingNum(duration);
+                    }
+                    if (NumberUtils.isDigits(duration)) {
+                        drug.setRefillDuration(Integer.parseInt(duration));
+                    } else {
                         err_data.add("Error! Invalid Refill Duration [" + medArray[i].getRefillDuration() + "] for Medications");
+                    }
                 }
 
                 quantity = medArray[i].getRefillQuantity();
@@ -2179,17 +1869,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 drug.setETreatmentType(medArray[i].getTreatmentType());
                 //no need: DrugReason drugReason = new DrugReason();
 
-                drug.setRxStatus(medArray[i].getPrescriptionStatus());
-
                 String nosub = medArray[i].getSubstitutionNotAllowed();
-                if (nosub != null && "Y".equals(nosub)) drug.setNoSubs(nosub.equalsIgnoreCase("Y"));
+                if ("Y".equalsIgnoreCase(nosub)) drug.setNoSubs(nosub.equalsIgnoreCase("Y"));
 
                 String non_auth = medArray[i].getNonAuthoritativeIndicator();
-                if (non_auth != null && "Y".equals(non_auth)) drug.setNonAuthoritative(non_auth.equalsIgnoreCase("Y"));
+                if ("Y".equalsIgnoreCase(non_auth)) drug.setNonAuthoritative(non_auth.equalsIgnoreCase("Y"));
                 //  else  err_data.add("Error! No non-authoritative indicator for Medications & Treatments ("+(i+1)+")");
 
                 drug.setDispenseInterval(medArray[i].getDispenseInterval() != null ? medArray[i].getDispenseInterval() : "");
-                //  else err_data.add("Error! Invalid Dispense Interval for Medications & Treatments ("+(i+1)+")");
 
                 String protocolIdentifier = medArray[i].getProtocolIdentifier();
                 if (protocolIdentifier != null) {
@@ -2211,7 +1898,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     drug.setUnit("tab");
 
                 drug.setDemographicId(Integer.valueOf(demographicNo));
+
                 drug.setArchived(false);
+                String rxStatus = medArray[i].getPrescriptionStatus();
+                if (StringUtils.filled(rxStatus)) {
+                    drug.setRxStatus(rxStatus);
+                    drug.setArchived(!("active".equalsIgnoreCase(rxStatus) || "a".equalsIgnoreCase(rxStatus)));
+                    if (drug.isArchived()) {
+                        drug.setArchivedReason(rxStatus);
+                        drug.setArchivedDate(new Date());
+                    }
+                }
 
                 boolean custom = false;
                 if (!StringUtils.isNullOrEmpty(medArray[i].getDrugIdentificationNumber())) {
@@ -2281,8 +1978,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 special = addSpaced(special, drug.getRoute());
                 special = addSpaced(special, drug.getFreqCode());
 
-                if (drug.getDuration() != null) {
-                    special = addSpaced(special, "for " + drug.getDuration() + " days");
+                if (StringUtils.filled(drug.getDuration())) {
+                    special = addSpaced(special, "for " + drug.getDuration() + " " + drug.getDurUnit());
                 }
                 drug.setSpecial(special);
 
@@ -2307,31 +2004,35 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     drug.setProviderNo("-1");
                 }
 
+                if (StringUtils.filled(medArray[i].getNotes()) && StringUtils.empty(drug.getSpecialInstruction())) {
+                    drug.setSpecialInstruction(medArray[i].getNotes());
+                }
+
                 drug.setPosition(0);
 
                 //use drugref to add more info to the record
-                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
-                    try {
-                        RxDrugData rxDrugData = new RxDrugData();
-                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
-                        if (dm != null) {
-                            drug.setAtc(dm.getAtc());
-	                    		if(dm.drugId != null) {
-	                    			drug.setGcnSeqNo(dm.drugId + "");
-                            }
-                        }
-                    } catch (Exception e) {
-                        logger.warn("Error looking up DIN");
-                    }
-                }
+//                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
+//                    try {
+//                        RxDrugData rxDrugData = new RxDrugData();
+//                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
+//                        if (dm != null) {
+//                            drug.setAtc(dm.getAtc());
+//	                    		if(dm.drugId != null) {
+//	                    			drug.setGcnSeqNo(dm.drugId + "");
+//                            }
+//                        }
+//                    } catch (Exception e) {
+//                        logger.warn("Error looking up DIN");
+//                    }
+//                }
 
 
                 drugDao.persist(drug);
 
-                if (!StringUtils.isNullOrEmpty(dateFPGetPartial(medArray[i].getPrescriptionWrittenDate())))
-                    partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_WRITTENDATE, dateFPGetPartial(medArray[i].getPrescriptionWrittenDate()));
-                if (!StringUtils.isNullOrEmpty(dateFPGetPartial(medArray[i].getStartDate())))
-                    partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_STARTDATE, dateFPGetPartial(medArray[i].getStartDate()));
+                if (!StringUtils.isNullOrEmpty(Util.dateFPGetPartial(medArray[i].getPrescriptionWrittenDate())))
+                    partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_WRITTENDATE, Util.dateFPGetPartial(medArray[i].getPrescriptionWrittenDate()));
+                if (!StringUtils.isNullOrEmpty(Util.dateFPGetPartial(medArray[i].getStartDate())))
+                    partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_STARTDATE, Util.dateFPGetPartial(medArray[i].getStartDate()));
 
                 addOneEntry(MEDICATION);
 
@@ -2339,7 +2040,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 if (medArray[i].getProblemCode() != null) {
                     DrugReason drugReason = new DrugReason();
                     drugReason.setCodingSystem("icd9"); //a guess here
-                    drugReason.setCode(medArray[i].getProblemCode());
+                    drugReason.setCode(medArray[i].getProblemCode().replaceAll("\\.", ""));
                     drugReason.setDemographicNo(Integer.valueOf(demographicNo));
                     drugReason.setDrugId(drug.getId());
                     drugReason.setProviderNo(drug.getProviderNo());
@@ -2353,21 +2054,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 partialDateDao.setPartialDate(PartialDate.DRUGS, drug.getId(), PartialDate.DRUGS_WRITTENDATE, writtenDateFormat);
 
                 //annotation
-                CaseManagementNote cmNote = prepareCMNote("2", null);
-                String note = StringUtils.noNull(medArray[i].getNotes());
-                cmNote.setNote(note);
-                saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
-
-                //to dumpsite
-                String dump = "imported.cms4.2011.06";
-                dump = Util.addLine(dump, getResidual(medArray[i].getResidualInfo()));
-                dump = Util.addLine(dump, "Prescription Id: ", medArray[i].getPrescriptionIdentifier());
-
-                if (!"imported.cms4.2011.06".equals(dump)) {
-                    cmNote = prepareCMNote("2", null);
-                    cmNote.setNote(dump);
+                if (StringUtils.filled(medArray[i].getNotes())) {
+                    CaseManagementNote cmNote = prepareCMNote("1", null);
+                    String note = Util.addHeading("imported.CDS.5", "Medication Note", drug.getBrandName());
+                    note = Util.addLine(note, StringUtils.noNull(medArray[i].getNotes()));
+                    cmNote.setObservation_date(Util.dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
+                    cmNote.setNote(note);
                     saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
                 }
+
             }
 
 
@@ -2429,15 +2124,22 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     preventionExt.add(ht);
                 }
 
-                if (StringUtils.filled(immuArray[i].getNotes())) {
+                immExtra = Util.addLine(immExtra, "Notes: ", immuArray[i].getNotes());
+                immExtra = Util.addLine(immExtra, getCode(immuArray[i].getImmunizationCode(), "Immunization Code"));
+                immExtra = Util.addLine(immExtra, "Instructions: ", immuArray[i].getInstructions());
+                immExtra = Util.addLine(immExtra, getResidual(immuArray[i].getResidualInfo()));
+
+                if ("".equals(tryToMapRoute(immuArray[i].getRoute()))) {
+                    immExtra = Util.addLine(immExtra, "Unmapped Route: ", immuArray[i].getRoute());
+                }
+
+                if (StringUtils.filled(immExtra)) {
                     Map<String, String> ht = new HashMap<String, String>();
-                    ht.put("comments", immuArray[i].getNotes());
+                    ht.put("comments", immExtra);
                     preventionExt.add(ht);
                 }
 
-
-                preventionDate = dateFPtoString(immuArray[i].getDate(), timeShiftInDays);
-
+                preventionDate = Util.dateFPtoString(immuArray[i].getDate(), timeShiftInDays);
 
                 refused = getYN(immuArray[i].getRefusedFlag()).equals("Yes") ? "1" : "0";
                 if (immuArray[i].getRefusedFlag() == null)
@@ -2451,41 +2153,23 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     preventionExt.add(ht);
                 }
 
-                immExtra = Util.addLine(immExtra, getCode(immuArray[i].getImmunizationCode(), "Immunization Code"));
-                immExtra = Util.addLine(immExtra, "Instructions: ", immuArray[i].getInstructions());
-                immExtra = Util.addLine(immExtra, getResidual(immuArray[i].getResidualInfo()));
-
-                if ("".equals(tryToMapRoute(immuArray[i].getRoute()))) {
-                    immExtra = Util.addLine(immExtra, "Unmapped Route: ", immuArray[i].getRoute());
-                }
-
                 Integer preventionId = PreventionData.insertPreventionData(admProviderNo, demographicNo, preventionDate, defaultProviderNo(), "", preventionType, refused, "", "", preventionExt, null, din);
 
-                if (!StringUtils.isNullOrEmpty(dateFPGetPartial(immuArray[i].getDate())))
-                    partialDateDao.setPartialDate(PartialDate.PREVENTION, preventionId, PartialDate.PREVENTION_PREVENTIONDATE, dateFPGetPartial(immuArray[i].getDate()));
+                if (!StringUtils.isNullOrEmpty(Util.dateFPGetPartial(immuArray[i].getDate()))) {
+                    partialDateDao.setPartialDate(PartialDate.PREVENTION, preventionId, PartialDate.PREVENTION_PREVENTIONDATE, Util.dateFPGetPartial(immuArray[i].getDate()));
+                }
 
 
                 addOneEntry(IMMUNIZATION);
 
-                //to dumpsite: Extra immunization data
-                if (StringUtils.filled(immExtra) && preventionId >= 0) {
-                    immExtra = Util.addLine("imported.cms4.2011.06", immExtra);
-                    CaseManagementNote imNote = prepareCMNote("2", null);
-                    imNote.setNote(immExtra);
-                    saveLinkNote(imNote, CaseManagementNoteLink.PREVENTIONS, Long.valueOf(preventionId));
-                }
             }
 
             //LABORATORY RESULTS
-            LaboratoryResults[] labResultArr = patientRec.getLaboratoryResultsArray();
-            importLabs(loggedInInfo, labResultArr);
+            importLabs(loggedInInfo, patientRec.getLaboratoryResultsArray());
 
 
             //APPOINTMENTS
             Appointments[] appArray = patientRec.getAppointmentsArray();
-            //   ApptStatusData asd = new ApptStatusData();
-            //   String[] allStatus = asd.getAllStatus();
-            //   String[] allTitle = asd.getAllTitle();
             AppointmentStatusDao appointmentStatusDao = SpringUtils.getBean(AppointmentStatusDao.class);
             List<AppointmentStatus> appointmentStatusList = appointmentStatusDao.findAll();
 
@@ -2494,14 +2178,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 String notes = "", reason = "", status = "", startTime = "", endTime = "", apptProvider = "";
 
 
-                String apptDateStr = dateFPtoString(appArray[i].getAppointmentDate(), timeShiftInDays);
+                String apptDateStr = Util.dateFPtoString(appArray[i].getAppointmentDate(), timeShiftInDays);
                 if (StringUtils.filled(apptDateStr)) {
                     appointmentDate = UtilDateUtilities.StringToDate(apptDateStr);
                 } else {
                     err_data.add("Error! No Appointment Date (" + (i + 1) + ")");
                 }
                 if (appArray[i].getAppointmentTime() != null) {
-                    startTime = getCalTime(appArray[i].getAppointmentTime());
+                    startTime = Util.getCalTime(appArray[i].getAppointmentTime());
                     if (appArray[i].getDuration() != null) {
                         Date d_startTime = appArray[i].getAppointmentTime().getTime();
                         Date d_endTime = new Date();
@@ -2534,8 +2218,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         AppointmentStatus tmp = createNewAppointmentStatus(apptStatus);
 
                         status = tmp.getStatus();
-                        //	err_note.add("Cannot map appointment status ["+apptStatus+"]. Appointment Status set to [Imported]");
-                        //	failedToMapStatus=true;
                     }
                 } else {
                     status = "t";
@@ -2572,22 +2254,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                 addOneEntry(APPOINTMENT);
 
-                if (failedToMapStatus) {
-                    String dump = Util.addLine("imported.cms4.2011.06", "Appointment Status:", apptStatus);
-                    CaseManagementNote imNote = prepareCMNote("2", null);
-                    imNote.setNote(dump);
-                    saveLinkNote(imNote, CaseManagementNoteLink.APPOINTMENT, Long.valueOf(appt.getId()));
-                }
 
             }
 
             //REPORTS RECEIVED
-
-            HRMDocumentDao hrmDocDao = (HRMDocumentDao) SpringUtils.getBean(HRMDocumentDao.class);
-            HRMDocumentCommentDao hrmDocCommentDao = (HRMDocumentCommentDao) SpringUtils.getBean(HRMDocumentCommentDao.class);
-            HRMDocumentSubClassDao hrmDocSubClassDao = (HRMDocumentSubClassDao) SpringUtils.getBean(HRMDocumentSubClassDao.class);
-            HRMDocumentToDemographicDao hrmDocToDemoDao = (HRMDocumentToDemographicDao) SpringUtils.getBean(HRMDocumentToDemographicDao.class);
-
             Reports[] repR = patientRec.getReportsArray();
             List<Reports> HRMreports = new ArrayList<Reports>();
             for (int i = 0; i < repR.length; i++) {
@@ -2604,14 +2274,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     hrmDoc.setReportFile(HRMfile);
                     if (repR[i].getSourceFacility() != null) hrmDoc.setSourceFacility(repR[i].getSourceFacility());
                     if (repR[i].getReceivedDateTime() != null) {
-                        hrmDoc.setTimeReceived(dateTimeFPtoDate(repR[i].getReceivedDateTime(), timeShiftInDays));
+                        hrmDoc.setTimeReceived(Util.dateTimeFPtoDate(repR[i].getReceivedDateTime(), timeShiftInDays));
                     } else {
                         hrmDoc.setTimeReceived(new Date());
                     }
                     if (repR[i].getHRMResultStatus() != null) hrmDoc.setReportStatus(repR[i].getHRMResultStatus());
                     if (repR[i].getClass1() != null) hrmDoc.setReportType(repR[i].getClass1().toString());
                     if (repR[i].getEventDateTime() != null)
-                        hrmDoc.setReportDate(dateTimeFPtoDate(repR[i].getEventDateTime(), timeShiftInDays));
+                        hrmDoc.setReportDate(Util.dateTimeFPtoDate(repR[i].getEventDateTime(), timeShiftInDays));
 
 
                     hrmDoc.setSourceFacility(repR[i].getSourceFacility());
@@ -2627,9 +2297,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     hrmDoc.setRecipientId("");
                     hrmDoc.setRecipientName("");
 
-                    //    hrmDoc.setHrmCategoryId(hrmCategoryId);
-
-                    //    hrmDoc.setSourceFacilityReportNo(repR[i].getSendingFacilityReport());
 
                     hrmDocDao.persist(hrmDoc);
 
@@ -2647,7 +2314,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                         HashMap<String, String> reviewerName = getPersonName(reportReviewed.getName());
                         String reviewer = writeProviderData(reviewerName.get("firstname"), reviewerName.get("lastname"), reportReviewed.getReviewingOHIPPhysicianId());
-                        String reviewDateTime = dateFPtoString(reportReviewed.getDateTimeReportReviewed(), timeShiftInDays);
+                        String reviewDateTime = Util.dateFPtoString(reportReviewed.getDateTimeReportReviewed(), timeShiftInDays);
 
                         HRMDocumentToProvider hrmDocProvider = new HRMDocumentToProvider();
                         hrmDocProvider.setHrmDocumentId(hrmDoc.getId());
@@ -2681,7 +2348,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         if (obr[j].getAccompanyingMnemonic() != null)
                             hrmDocSc.setSubClassMnemonic(obr[j].getAccompanyingMnemonic());
                         if (obr[j].getObservationDateTime() != null)
-                            hrmDocSc.setSubClassDateTime(dateTimeFPtoDate(obr[j].getObservationDateTime(), timeShiftInDays));
+                            hrmDocSc.setSubClassDateTime(Util.dateTimeFPtoDate(obr[j].getObservationDateTime(), timeShiftInDays));
                         hrmDocSc.setHrmDocumentId(hrmDoc.getId());
                         hrmDocSc.setActive(j == 0 ? true : false);
                         hrmDocSubClassDao.persist(hrmDocSc);
@@ -2707,63 +2374,81 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
                     hrmDocDao.merge(hrmDoc);
                 } else { //non-HRM reports
-                    boolean binaryFormat = false;
-                    if (repR[i].getFormat() != null) {
-                        if (repR[i].getFormat().equals(cdsDt.ReportFormat.BINARY)) binaryFormat = true;
-                    } else {
-                        err_data.add("Error! No Report Format for Report (" + (i + 1) + ")");
-                    }
+                    boolean binaryFormat = cdsDt.ReportFormat.BINARY.equals(repR[i].getFormat());
+//                    if (repR[i].getFormat() != null) {
+//                        if (repR[i].getFormat().equals(cdsDt.ReportFormat.BINARY)) binaryFormat = true;
+//                    } else {
+//                        err_data.add("Error! No Report Format for Report (" + (i + 1) + ")");
+//                    }
+
                     cdsDt.ReportContent repCt = repR[i].getContent();
                     String filePath = repR[i].getFilePath();
+
                     if (repCt != null || filePath != null) {
 
-                        byte[] b = null;
-                        if (repCt != null && repCt.getMedia() != null) b = repCt.getMedia();
-                        else if (repCt != null && repCt.getTextContent() != null) {
+                        byte[] mediaBytes = null;
+
+                        if (repCt != null && repCt.getMedia() != null) {
+                            mediaBytes = repCt.getMedia();
+                        } else if (repCt != null && repCt.getTextContent() != null) {
                             // TextContent may contain base64-encoded binary data (for images, PDFs, etc.)
                             // or actual text content. Check if it's binary format and decode accordingly.
                             if (binaryFormat) {
                                 // Binary formats (images, PDFs, etc.) are base64-encoded in TextContent
-                                b = Base64.decodeBase64(repCt.getTextContent());
+                                mediaBytes = Base64.decodeBase64(repCt.getTextContent());
                             } else {
                                 // Text formats are stored as-is
-                                b = repCt.getTextContent().getBytes();
+                                mediaBytes = repCt.getTextContent().getBytes();
                             }
                         }
-                        if (b == null && filePath == null) {
+
+                        if (mediaBytes == null && filePath == null) {
                             err_othe.add("Error! No report file in xml (" + (i + 1) + ")");
                         } else {
-                            String docFileName = "ImportReport" + (i + 1) + "-" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss");
+                            String docFileName = "cds5_imported_report_" + (i + 1) + "_" + new Date().getTime() + "_" + safeFileNamePart(patientRec.getDemographics().getUniqueVendorIdSequence());
                             String docClass = null, docSubClass = null, contentType = "", contentDateTime = null, observationDate = null, updateDateTime = null, docCreator = admProviderNo;
                             String reviewer = null, reviewDateTime = null, source = null, sourceFacility = null, reportExtra = null;
                             Integer docNum = null;
                             String docType = "";
-                            if (repR[i].getMedia() != null) docType = repR[i].getMedia().toString();
+
+                            if (repR[i].getMedia() != null) {
+                                docType = repR[i].getMedia().toString();
+                            }
 
                             if (StringUtils.filled(repR[i].getFileExtensionAndVersion())) {
                                 contentType = repR[i].getFileExtensionAndVersion();
                                 docFileName += Util.mimeToExt(contentType);
                             } else {
-                                if (binaryFormat) err_data.add("Error! No File Extension for Report (" + (i + 1) + ")");
+                                if (binaryFormat) {
+                                    err_data.add("Warning! No File Extension for Report (" + (i + 1) + ")");
+                                }
                             }
+
                             String docDesc = repR[i].getSubClass();
 
                             if (StringUtils.empty(docDesc)) { //improving the naming of documents where the document name is in the notes tag of the import
                                 String documentNotes = repR[i].getNotes();
 
                                 //setting docDesc assuming the format is usually in the form "Document Health Card created at Mon Mar 05 12:50:17 EST 2018 by Verona V." and naming docDesc = "Health Card" would be desirable in this situation
-                                if (documentNotes != null && documentNotes.indexOf("created") > 1)
+                                if (documentNotes != null && documentNotes.indexOf("created") > 1) {
                                     docDesc = documentNotes.split("created")[0].trim();
-                                if (docDesc != null && docDesc.indexOf("Document") == 0 && docDesc.split("Document").length >= 2)
+                                }
+                                if (docDesc != null && docDesc.indexOf("Document") == 0 && docDesc.split("Document").length >= 2) {
                                     docDesc = docDesc.split("Document")[1].trim();
+                                }
                             }
 
-                            if (StringUtils.empty(docDesc)) docDesc = "ImportReport" + (i + 1);
+                            if (StringUtils.empty(docDesc)) docDesc = "cds5 Imported Report " + (i + 1);
 
-                            if (b != null) {
-                                FileOutputStream f = new FileOutputStream(docDir + docFileName);
-                                f.write(b);
-                                f.close();
+                            final Path destinationPath = Paths.get(docDir, docFileName);
+                            if (mediaBytes != null) {
+                                /*
+                                 * write the byte content to a file as determined by the file extension
+                                 * this could be a text file, pdf, or image file that was contained in the report
+                                 * tag as binary text.
+                                 * Sadly, we cannot know if this data is plain text or binary.
+                                 */
+                                Files.write(destinationPath, mediaBytes, StandardOpenOption.CREATE_NEW);
                             } else {
                                 // filePath is already declared at line 2617
                                 if (filePath == null || filePath.isEmpty()) {
@@ -2772,10 +2457,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                 }
 
                                 // Resolve and validate the source file
-                                // This returns only regular files (not directories) suitable for FileUtils.copyFile
+                                // This returns only regular files (not directories) suitable for Files.move
                                 File sourceFile = resolveReportSourceFile(currentDirectory, filePath, contentType);
                                 if (sourceFile == null) {
                                     err_data.add("Error! Cannot locate file for Report (" + (i + 1) + ")");
+                                    logger.error("Error! Cannot locate file for Report (" + (i + 1) + ")");
                                     continue;
                                 }
 
@@ -2793,7 +2479,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                     continue;
                                 }
 
-                                FileUtils.copyFile(sourceFile, new File(docDir + docFileName));
+                                // moving files ensures all files are accounted for
+                                Files.move(sourceFile.toPath(), destinationPath);
                             }
 
                             if (repR[i].getClass1() != null) {
@@ -2810,7 +2497,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             }
 
                             if (repR[i].getMedia() != null) {
-                                reportExtra = Util.addLine(reportExtra, "Media: ", repR[i].getMedia().toString());
+                                reportExtra = Util.addLine(reportExtra, docDesc);
                             }
 
                             SourceAuthorPhysician authorPhysician = repR[i].getSourceAuthorPhysician();
@@ -2827,23 +2514,21 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             if (reportReviewed.length > 0) {
                                 HashMap<String, String> reviewerName = getPersonName(reportReviewed[0].getName());
                                 reviewer = writeProviderData(reviewerName.get("firstname"), reviewerName.get("lastname"), reportReviewed[0].getReviewingOHIPPhysicianId());
-                                reviewDateTime = dateFPtoString(reportReviewed[0].getDateTimeReportReviewed(), timeShiftInDays);
+                                reviewDateTime = Util.dateFPtoString(reportReviewed[0].getDateTimeReportReviewed(), timeShiftInDays);
                             }
 
-                            observationDate = dateFPtoString(repR[i].getEventDateTime(), timeShiftInDays);
+                            observationDate = Util.dateFPtoString(repR[i].getEventDateTime(), timeShiftInDays);
                             if (observationDate == null)
-                                observationDate = dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
+                                observationDate = Util.dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
                             if ("".equals(observationDate))
-                                observationDate = dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
+                                observationDate = Util.dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
 
-                            updateDateTime = dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
-                            contentDateTime = dateFPtoString(repR[i].getEventDateTime(), timeShiftInDays);
+                            updateDateTime = Util.dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
+                            contentDateTime = Util.dateFPtoString(repR[i].getEventDateTime(), timeShiftInDays);
 
-                            String receivedDate = dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
+                            String receivedDate = Util.dateFPtoString(repR[i].getReceivedDateTime(), timeShiftInDays);
 
                             String responsibleId = admProviderNo;
-                            //  DemographicDao dDao = SpringUtils.getBean(DemographicDao.class);
-                            //  Demographic demographic =dDao.getDemographic(demographicNo);
                             if (demographic != null && !StringUtils.isNullOrEmpty(demographic.getProviderNo())) {
                                 responsibleId = demographic.getProviderNo();
                             }
@@ -2853,12 +2538,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                             else addOneEntry(REPORTTEXT);
 
 
-                            String notes = Util.addLine("Report Notes:", repR[i].getNotes());
-                            if (!"Report Notes:".equals(notes)) {
-                                CaseManagementNote rpNote1 = prepareCMNote("2", null);
-                                rpNote1.setNote(notes);
-                                saveLinkNote(rpNote1, CaseManagementNoteLink.DOCUMENT, Long.valueOf(docNum));
-                            }
 
                             if (repR[i].getReportReviewedArray() != null && repR[i].getReportReviewedArray().length > 1) {
                                 DocumentExtraReviewerDao derDao = SpringUtils.getBean(DocumentExtraReviewerDao.class);
@@ -2869,19 +2548,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                     der.setDocumentNo(docNum);
 
                                     String extraReviewer = writeProviderData(rr.getName().getFirstName(), rr.getName().getLastName(), rr.getReviewingOHIPPhysicianId());
-                                    //String extraReviewDateTime = dateFPtoString(rr.getDateTimeReportReviewed(), timeShiftInDays);
-
-
                                     der.setReviewDateTime(rr.getDateTimeReportReviewed().getFullDate().getTime());
                                     der.setReviewerProviderNo(extraReviewer);
 
                                     derDao.persist(der);
                                 }
                             }
-                            //to dumpsite: Extra report data
-                            if (StringUtils.filled(reportExtra)) {
-                                reportExtra = Util.addLine("imported.cms4.2011.06", reportExtra);
-                                CaseManagementNote rpNote = prepareCMNote("2", null);
+
+                            if (StringUtils.filled(reportExtra) || StringUtils.filled(repR[i].getNotes())) {
+                                reportExtra = Util.addHeading("imported.CDS.5", "Document", reportExtra);
+                                reportExtra = Util.addLine(reportExtra, repR[i].getNotes());
+                                CaseManagementNote rpNote = prepareCMNote("1", null);
+                                if (StringUtils.filled(observationDate)) {
+                                    rpNote.setObservation_date(Util.calDate(observationDate).getTime());
+                                }
                                 rpNote.setNote(reportExtra);
                                 saveLinkNote(rpNote, CaseManagementNoteLink.DOCUMENT, Long.valueOf(docNum));
                             }
@@ -3093,19 +2773,27 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
             //NEW CATEGORY - data that doesn't fit into other categories
             NewCategory[] newCategories = patientRec.getNewCategoryArray();
-            String extraCategoryData = "";
+
             for (int i = 0; i < newCategories.length; i++) {
                 NewCategory ce = newCategories[i];
+                String extraCategoryData = Util.addHeading("imported.CDS.5", "Extra Data", ce.getCategoryName());
+                extraCategoryData = Util.addLine(extraCategoryData, ce.getCategoryDescription());
 
-                Util.addLine("Uncategorized Data: ", ce.getCategoryName() + " : " + ce.getCategoryDescription());
-                for (int x = 0; x < ce.getResidualInfoArray().length; x++) {
-                    Util.addLine(extraCategoryData, getResidual(ce.getResidualInfoArray(x)));
+                Date newCategoryDate = null;
+                for (ResidualInformation residualInformation : ce.getResidualInfoArray()) {
+                    Date residualDate = extractDateFromResidual(residualInformation);
+                    if (residualDate != null) {
+                        newCategoryDate = residualDate;
+                    }
+                    extraCategoryData = Util.addLine(extraCategoryData, getResidual(residualInformation));
                 }
-            }
-            if (StringUtils.filled(extraCategoryData)) {
-                extra = Util.addLine("imported.cms4.2011.06", extra);
-                CaseManagementNote dmNote = prepareCMNote("2", null);
-                dmNote.setNote(extra);
+
+                CaseManagementNote dmNote = prepareCMNote("1", null);
+                if (newCategoryDate != null) {
+                    dmNote.setObservation_date(newCategoryDate);
+                }
+
+                dmNote.setNote(extraCategoryData);
                 saveLinkNote(dmNote, CaseManagementNoteLink.DEMOGRAPHIC, Long.valueOf(demographicNo));
             }
 
@@ -3115,31 +2803,42 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             for (int i = 0; i < cNotes.length; i++) {
                 //encounter note
                 String encounter = cNotes[i].getMyClinicalNotesContent();
+                encounter = cleanEncounterText(encounter);
+
                 if (StringUtils.empty(encounter)) {
+                    // when a note is empty, skip it
                     err_data.add("Empty clinical note (" + (i + 1) + ")");
-                    //continue;
-                    encounter = org.apache.commons.lang3.StringUtils.trimToEmpty(encounter);
+                    continue;
                 }
 
 
                 //create date
                     /*
                     if (cNotes[i].getEnteredDateTime()!=null) {
-                    	createDate = dateTimeFPtoDate(cNotes[i].getEnteredDateTime(),timeShiftInDays);
+                    	createDate = Util.dateTimeFPtoDate(cNotes[i].getEnteredDateTime(),timeShiftInDays);
                     	observeDate = createDate;
                     }
                     */
 
                 //observation date
                 if (cNotes[i].getEventDateTime() != null) {
-                    observeDate = dateTimeFPtoDate(cNotes[i].getEventDateTime(), timeShiftInDays);
+                    observeDate = Util.dateTimeFPtoDate(cNotes[i].getEventDateTime(), timeShiftInDays);
                     //if (cNotes[i].getEnteredDateTime()==null) createDate = observeDate;
-
+                    createDate = observeDate;
                 }
+
                 //NOTE: sets the createdate and observationdate to current datetime if they are not set in XML.
                 CaseManagementNote cmNote = prepareCMNote("1", null);
                 cmNote.setCreate_date(createDate);
                 cmNote.setObservation_date(observeDate);
+
+                // build the encounter note
+                String noteType = cNotes[i].getNoteType();
+                if (StringUtils.filled(noteType)) {
+                    noteType = Util.addHeading("imported.CDS.5", "Note Type", noteType);
+                    encounter = noteType + "\n\n" + encounter;
+                }
+
                 cmNote.setNote(encounter);
 
                 String uuid = null;
@@ -3163,7 +2862,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         if (participatingProviders[p].getDateTimeNoteCreated() == null)
                             cmNote.setUpdate_date(new Date());
                         else
-                            cmNote.setUpdate_date(dateTimeFPtoDate(participatingProviders[p].getDateTimeNoteCreated(), timeShiftInDays));
+                            cmNote.setUpdate_date(Util.dateTimeFPtoDate(participatingProviders[p].getDateTimeNoteCreated(), timeShiftInDays));
 
                         if (participatingProviders[p].getName() != null) {
                             HashMap<String, String> authorName = getPersonName(participatingProviders[p].getName());
@@ -3183,7 +2882,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         if (noteReviewers[r].getName() != null) {
                             if (noteReviewers[r].getDateTimeNoteReviewed() == null) cmNote.setUpdate_date(new Date());
                             else
-                                cmNote.setUpdate_date(dateTimeFPtoDate(noteReviewers[r].getDateTimeNoteReviewed(), timeShiftInDays));
+                                cmNote.setUpdate_date(Util.dateTimeFPtoDate(noteReviewers[r].getDateTimeNoteReviewed(), timeShiftInDays));
 
                             HashMap<String, String> authorName = getPersonName(noteReviewers[r].getName());
                             String reviewerOHIP = noteReviewers[r].getOHIPPhysicianId();
@@ -3216,6 +2915,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                         headNote.setUpdate_date(createDate);
                         headNote.setObservation_date(observeDate);
                         headNote.setNote("imported.cms4.2011.06" + uuid);
+                        headNote.setArchived(Boolean.TRUE);
                         caseManagementManager.saveNoteSimple(headNote);
                     }
                 }
@@ -3225,51 +2925,568 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 }
 
                 //to dumpsite
-                String noteType = cNotes[i].getNoteType();
-                if (StringUtils.filled(noteType)) {
-                    noteType = Util.addLine("imported.cms4.2011.06", "Note Type: ", noteType);
-                }
-
-                CaseManagementNote dumpNote = prepareCMNote("2", null);
-                dumpNote.setNote(noteType);
-                saveLinkNote(cmNote.getId(), dumpNote);
+//                String noteType = cNotes[i].getNoteType();
+//                if (StringUtils.filled(noteType)) {
+//                    noteType = Util.addLine("imported.cms4.2011.06", "Note Type: ", noteType);
+//                }
+//
+//                CaseManagementNote dumpNote = prepareCMNote("2", null);
+//                dumpNote.setNote(noteType);
+//                saveLinkNote(cmNote.getId(), dumpNote);
             }
 
-        }
-        if (demoRes != null) {
-            err_demo.addAll(demoRes.getWarningsCollection());
-        }
         if (cleanFile) {
             Util.cleanFile(xmlFile);
         }
+
+        /*
+         * Successful import.
+         * Altering the admission record indicates this file has been imported
+         * successfully - so don't do it again.
+         */
+        updateAdmission(Integer.parseInt(demographicNo), uniqueSourceFileId);
 
         err_summ.addAll(importErrors);
 
         return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
     }
 
+    /**
+     * Creates a new patient from the CDS demographics: patient record, enrolment history,
+     * patient notes, phone extensions and the admission to the import program.
+     *
+     * @param loggedInInfo LoggedInInfo the importing user
+     * @param demo Demographics the CDS demographics of the patient
+     * @param hin String the health number
+     * @param birthYear String the 4 digit year of birth
+     * @param birthMonth String the 2 digit month of birth
+     * @param birthDay String the 2 digit day of birth
+     * @param err_demo List&lt;String&gt; collects the patient detail errors for the import log
+     * @param warnings List&lt;String&gt; collects the warnings for the result page
+     * @param timeShiftInDays int the number of days all dates are shifted by
+     * @return Demographic the new patient
+     */
+    private Demographic createDemographic(LoggedInInfo loggedInInfo, Demographics demo,
+                                          String hin, String birthYear, String birthMonth, String birthDay,
+                                          List<String> err_demo, List<String> warnings, int timeShiftInDays) {
+        //DEMOGRAPHICS
+        cdsDt.PersonNameStandard.LegalName legalName = demo.getNames().getLegalName();
+        String lastName = "", firstName = "";
+        String lastNameQualifier = null, firstNameQualifier = null;
+        if (legalName != null) {
+            if (legalName.getLastName() != null) {
+                lastName = StringUtils.noNull(legalName.getLastName().getPart());
+                if (legalName.getLastName().getPartQualifier() != null) {
+                    lastNameQualifier = legalName.getLastName().getPartQualifier().toString();
+                }
+            }
+            if (legalName.getFirstName() != null) {
+                firstName = StringUtils.noNull(legalName.getFirstName().getPart());
+                if (legalName.getFirstName().getPartQualifier() != null) {
+                    firstNameQualifier = legalName.getFirstName().getPartQualifier().toString();
+                }
+            }
+        } else {
+            warnings.add("Warning! No Legal Name for patient");
+        }
+
+        //other names
+        String otherNameTxt = null;
+
+        LegalName.OtherName[] legalOtherNames = new LegalName.OtherName[0];
+        if (legalName != null && legalName.getOtherNameArray() != null) {
+            legalOtherNames = legalName.getOtherNameArray();
+        }
+        StringBuilder middleNames = new StringBuilder();
+
+        for (LegalName.OtherName otherName : legalOtherNames) {
+            if (otherName.getPartQualifier() == PersonNamePartQualifierCode.CL && otherName.getPartType() == PersonNamePartTypeCode.GIV) {
+                middleNames.append(otherName.getPart()).append(" ");
+            }
+        }
+
+        OtherNames[] otherNames = demo.getNames().getOtherNamesArray();
+        for (OtherNames otherName : otherNames) {
+            OtherNames.OtherName[] otherNames2 = otherName.getOtherNameArray();
+            for (OtherNames.OtherName otherName2 : otherNames2) {
+                if (otherNameTxt == null) {
+                    otherNameTxt = otherName2.getPart();
+                    // sometimes the legal first name is empty
+                    if (firstName.isEmpty()) {
+                        firstName = otherName2.getPart();
+                    }
+                } else {
+                    otherNameTxt += ", " + otherName2.getPart();
+                    // sometimes the legal last name is empty
+                    lastName = otherName2.getPart();
+                }
+            }
+            if (otherName.getNamePurpose() != null) {
+                otherNameTxt = Util.addLine(mapNamePurpose(otherName.getNamePurpose()) + ": ", otherNameTxt);
+            }
+        }
+        otherNameTxt = Util.addLine("", otherNameTxt);
+
+        String title = demo.getNames().getNamePrefix() != null ? demo.getNames().getNamePrefix().toString() : "";
+        String suffix = demo.getNames().getLastNameSuffix() != null ? demo.getNames().getLastNameSuffix().toString() : "";
+        // GENDER
+        String sex = demo.getGender() != null ? demo.getGender().toString() : "";
+        if (StringUtils.empty(sex)) {
+            err_demo.add("Error! No Gender specified");
+        }
+
+        String versionCode = "", hc_type = "", hc_renew_date = "";
+        cdsDt.HealthCard healthCard = demo.getHealthCard();
+        if (healthCard != null) {
+            hc_type = getProvinceCode(healthCard.getProvinceCode());
+            if (hc_type.isEmpty()) {
+                err_demo.add("Error! No Province Code for health card");
+            }
+            versionCode = StringUtils.noNull(healthCard.getVersion());
+            hc_renew_date = Util.getCalDate(healthCard.getExpirydate());
+        }
+
+
+        String patient_status = null;
+        Demographics.PersonStatusCode personStatusCode = demo.getPersonStatusCode();
+        if (personStatusCode != null) {
+            if (personStatusCode.getPersonStatusAsEnum() != null) {
+                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.A)) patient_status = "AC";
+                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.I)) patient_status = "IN";
+                if (personStatusCode.getPersonStatusAsEnum().equals(cdsDt.PersonStatus.D)) patient_status = "DE";
+            } else if (personStatusCode.getPersonStatusAsPlainText() != null) {
+                patient_status = personStatusCode.getPersonStatusAsPlainText();
+            } else {
+                err_demo.add("Error! No Person Status Code");
+            }
+        } else {
+            err_demo.add("Error! No Person Status Code");
+        }
+
+        EnrolmentHistory[] enrolments = new EnrolmentHistory[0];
+        if (demo.getEnrolment() != null) {
+            enrolments = demo.getEnrolment().getEnrolmentHistoryArray();
+        }
+        int enrolTotal = enrolments.length;
+        String[] roster_status = new String[enrolTotal],
+                roster_date = new String[enrolTotal],
+                term_date = new String[enrolTotal],
+                term_reason = new String[enrolTotal],
+                roster_enrolledTo = new String[enrolTotal];
+
+        String rosterInfo;
+        Calendar enrollDate, currentEnrollDate;
+
+        for (int i = 0; i < enrolTotal; i++) {
+            roster_status[i] = enrolments[i].getEnrollmentStatus() != null ? enrolments[i].getEnrollmentStatus().toString() : "";
+            if (roster_status[i].equals("1")) roster_status[i] = "RO";
+            else if (roster_status[i].equals("0")) roster_status[i] = "NR";
+            roster_date[i] = Util.getCalDate(enrolments[i].getEnrollmentDate(), timeShiftInDays);
+            term_date[i] = Util.getCalDate(enrolments[i].getEnrollmentTerminationDate(), timeShiftInDays);
+            if (enrolments[i].getTerminationReason() != null)
+                term_reason[i] = enrolments[i].getTerminationReason().toString();
+            if (enrolments[i].getEnrolledToPhysician() != null) {
+                EnrolledToPhysician enrolledToPhysician = enrolments[i].getEnrolledToPhysician();
+
+                HashMap<String, String> personName = getPersonName(enrolledToPhysician.getName());
+                String personOHIP = enrolledToPhysician.getOHIPPhysicianId();
+                if (StringUtils.empty(personName.get("firstname")))
+                    err_demo.add("Error! No Enrolled To Physician first name");
+                if (StringUtils.empty(personName.get("lastname")))
+                    err_demo.add("Error! No Enrolled To Physician last name");
+                if (StringUtils.empty(personOHIP)) err_demo.add("Error! No Enrolled To Physician OHIP billing number");
+
+                roster_enrolledTo[i] = writeProviderData(personName.get("firstname"), personName.get("lastname"), personOHIP, null);
+            }
+
+            //Sort enrolments by date
+            if (enrolments[i].getEnrollmentDate() != null) currentEnrollDate = enrolments[i].getEnrollmentDate();
+            else if (enrolments[i].getEnrollmentTerminationDate() != null)
+                currentEnrollDate = enrolments[i].getEnrollmentTerminationDate();
+            else currentEnrollDate = null;
+
+            for (int j = i - 1; j >= 0; j--) {
+                if (enrolments[j].getEnrollmentDate() != null) enrollDate = enrolments[j].getEnrollmentDate();
+                else if (enrolments[j].getEnrollmentTerminationDate() != null)
+                    enrollDate = enrolments[j].getEnrollmentTerminationDate();
+                else break;
+
+                if (currentEnrollDate == null || currentEnrollDate.before(enrollDate)) {
+                    rosterInfo = roster_status[j];
+                    roster_status[j] = roster_status[i];
+                    roster_status[i] = rosterInfo;
+                    rosterInfo = roster_date[j];
+                    roster_date[j] = roster_date[i];
+                    roster_date[i] = rosterInfo;
+                    rosterInfo = term_date[j];
+                    term_date[j] = term_date[i];
+                    term_date[i] = rosterInfo;
+                    rosterInfo = term_reason[j];
+                    term_reason[j] = term_reason[i];
+                    term_reason[i] = rosterInfo;
+                    rosterInfo = roster_enrolledTo[j];
+                    roster_enrolledTo[j] = roster_enrolledTo[i];
+                    roster_enrolledTo[i] = rosterInfo;
+                }
+            }
+        }
+
+        String rosterStatus = null, rosterDate = null, termDate = null, termReason = null, rosterEnrolledTo = null;
+        if (enrolTotal > 0) {
+            rosterStatus = roster_status[enrolTotal - 1];
+            rosterDate = roster_date[enrolTotal - 1];
+            termDate = term_date[enrolTotal - 1];
+            termReason = term_reason[enrolTotal - 1];
+            rosterEnrolledTo = roster_enrolledTo[enrolTotal - 1];
+        }
+
+        String sin = StringUtils.noNull(demo.getSIN());
+
+        String chart_no = StringUtils.noNull(demo.getChartNumber());
+        String official_lang = null;
+        if (demo.getPreferredOfficialLanguage() != null) {
+            official_lang = demo.getPreferredOfficialLanguage().toString();
+            official_lang = official_lang.equals("ENG") ? "English" : official_lang;
+            official_lang = official_lang.equals("FRE") ? "French" : official_lang;
+        }
+
+        String spoken_lang = null;
+        if (demo.getPreferredSpokenLanguage() != null) {
+            spoken_lang = Util.convertCodeToLanguage(demo.getPreferredSpokenLanguage());
+            if (StringUtils.empty(spoken_lang))
+                err_demo.add("Error! Cannot map spoken language code " + demo.getPreferredSpokenLanguage());
+        }
+
+        String dNote = StringUtils.noNull(demo.getNoteAboutPatient());
+        String uvID = demo.getUniqueVendorIdSequence();
+        String psDate = Util.getCalDate(demo.getPersonStatusDate(), timeShiftInDays);
+        String extra = null;
+
+        if (StringUtils.filled(lastNameQualifier)) {
+            extra = Util.addLine(extra, "Lastname Qualifier: ", lastNameQualifier);
+        }
+
+        if (StringUtils.filled(firstNameQualifier)) {
+            extra = Util.addLine(extra, "Firstname Qualifier: ", firstNameQualifier);
+        }
+
+        if (StringUtils.filled(otherNameTxt)) {
+            extra = Util.addLine(extra, "Other name: ", otherNameTxt);
+        }
+
+        if (StringUtils.filled(suffix)) {
+            extra = Util.addLine(extra, "Lastname suffix: ", suffix);
+        }
+
+        if (StringUtils.filled(uvID)) {
+            extra = Util.addLine(extra, "Unique Vendor ID: ", uvID);
+        } else {
+            err_demo.add("Error! No Unique Vendor ID Sequence");
+        }
+
+        String address = "", city = "", province = "", postalCode = "";
+        String residentialAddress = "", residentialCity = "", residentialProvince = "", residentialPostalCode = "";
+
+        if (demo.getAddressArray() != null) {
+            for (cdsDt.Address addr : demo.getAddressArray()) {
+                if (addr.getAddressType() == AddressType.M) {
+                    if (StringUtils.filled(addr.getFormatted())) {
+                        address = addr.getFormatted();
+                    } else {
+                        cdsDt.AddressStructured addrStr = addr.getStructured();
+                        if (addrStr != null) {
+                            address = StringUtils.noNull(addrStr.getLine1()) + StringUtils.noNull(addrStr.getLine2()) + StringUtils.noNull(addrStr.getLine3());
+                            city = StringUtils.noNull(addrStr.getCity());
+                            province = getCountrySubDivCode(addrStr.getCountrySubdivisionCode());
+                            cdsDt.PostalZipCode postalZip = addrStr.getPostalZipCode();
+                            if (postalZip != null) postalCode = StringUtils.noNull(postalZip.getPostalCode());
+                        }
+                    }
+                } else {
+
+                    //there's an address we don't support
+                    if (StringUtils.filled(addr.getFormatted())) {
+                        residentialAddress = addr.getFormatted();
+                        extra = Util.addLine(extra, "Residential Address: ", residentialAddress);
+                    } else {
+                        cdsDt.AddressStructured addrStr = addr.getStructured();
+                        if (addrStr != null) {
+                            residentialAddress = StringUtils.noNull(addrStr.getLine1()) + StringUtils.noNull(addrStr.getLine2()) + StringUtils.noNull(addrStr.getLine3());
+                            residentialCity = StringUtils.noNull(addrStr.getCity());
+                            residentialProvince = getCountrySubDivCode(addrStr.getCountrySubdivisionCode());
+                            cdsDt.PostalZipCode residentialPostalZip = addrStr.getPostalZipCode();
+                            if (residentialPostalZip != null)
+                                residentialPostalCode = StringUtils.noNull(residentialPostalZip.getPostalCode());
+
+                            extra = Util.addLine(extra, "Residential Address: ", residentialAddress);
+                            extra = Util.addLine(extra, "Residential City: ", residentialCity);
+                            extra = Util.addLine(extra, "Residential Province: ", residentialProvince);
+                            extra = Util.addLine(extra, "Residential Postal Code: ", residentialPostalCode);
+
+
+                        }
+
+                    }
+                }
+            }
+        }
+        cdsDt.PhoneNumber[] pn = demo.getPhoneNumberArray();
+        String workPhone = "", workExt = "", homePhone = "", homeExt = "", cellPhone = "", ext = "", patientPhone = "";
+        for (int i = 0; i < pn.length; i++) {
+            String phone = pn[i].getPhoneNumber();
+            if (StringUtils.empty(phone)) {
+                if (StringUtils.filled(pn[i].getNumber())) {
+                    String areaCode = StringUtils.filled(pn[i].getAreaCode()) ? "(" + pn[i].getAreaCode() + ")" : "";
+                    phone = areaCode + pn[i].getNumber();
+                }
+            }
+            if (StringUtils.filled(phone)) {
+                if (StringUtils.filled(pn[i].getExtension())) ext = pn[i].getExtension();
+                else if (StringUtils.filled(pn[i].getExchange())) ext = pn[i].getExchange();
+
+                if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.W) {
+                    workPhone = phone;
+                    workExt = ext;
+                } else if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.R) {
+                    homePhone = phone;
+                    homeExt = ext;
+                } else if (pn[i].getPhoneNumberType() == cdsDt.PhoneNumberType.C) {
+                    cellPhone = phone;
+                }
+            }
+        }
+
+        if (StringUtils.filled(homePhone)) patientPhone = homePhone + " " + homeExt;
+        else if (StringUtils.filled(workPhone)) patientPhone = workPhone + " " + workExt;
+        else if (StringUtils.filled(cellPhone)) patientPhone = cellPhone;
+        String email = StringUtils.noNull(demo.getEmail());
+
+        String primaryPhysician = "";
+        Demographics.PrimaryPhysician demoPrimaryPhysician = demo.getPrimaryPhysician();
+        if (demoPrimaryPhysician != null) {
+            HashMap<String, String> personName = getPersonName(demoPrimaryPhysician.getName());
+            String personOHIP = demoPrimaryPhysician.getOHIPPhysicianId();
+            if (StringUtils.empty(personName.get("firstname")))
+                err_demo.add("Error! No Primary Physician first name");
+            if (StringUtils.empty(personName.get("lastname")))
+                err_demo.add("Error! No Primary Physician last name");
+            if (StringUtils.empty(personOHIP)) err_demo.add("Error! No Primary Physician OHIP billing number");
+            String personCPSO = demoPrimaryPhysician.getPrimaryPhysicianCPSO();
+            primaryPhysician = writeProviderData(personName.get("firstname"), personName.get("lastname"), personOHIP, personCPSO);
+        }
+        if (StringUtils.empty(primaryPhysician)) {
+            primaryPhysician = defaultProviderNo();
+            err_demo.add("Error! No Primary Physician; patient assigned to \"doctor oscardoc\"");
+        }
+
+        // make the cell phone a home phone if home phone is not defined.
+        String phone = homePhone;
+        if (phone.isEmpty() || !cellPhone.isEmpty()) {
+            phone = cellPhone;
+        }
+
+        Demographic demographic = new Demographic();
+        demographic.setTitle(title);
+        demographic.setLastName(lastName);
+        demographic.setFirstName(firstName);
+        demographic.setMiddleNames(middleNames.toString().trim());
+        demographic.setAddress(address);
+        demographic.setCity(city);
+        demographic.setProvince(province);
+        demographic.setPostal(postalCode);
+        demographic.setResidentialAddress(residentialAddress);
+        demographic.setResidentialCity(residentialCity);
+        demographic.setResidentialProvince(residentialProvince);
+        demographic.setResidentialPostal(residentialPostalCode);
+        demographic.setPhone(phone);
+        demographic.setPhone2(workPhone);
+        demographic.setYearOfBirth(birthYear);
+        demographic.setMonthOfBirth(birthMonth);
+        demographic.setDateOfBirth(birthDay);
+        demographic.setHin(hin);
+        demographic.setVer(versionCode);
+        demographic.setRosterStatus(rosterStatus);
+        demographic.setRosterDate(UtilDateUtilities.StringToDate(rosterDate));
+        demographic.setRosterTerminationDate(UtilDateUtilities.StringToDate(termDate));
+        demographic.setRosterTerminationReason(termReason);
+        demographic.setRosterEnrolledTo(rosterEnrolledTo);
+        demographic.setPatientStatus(patient_status);
+        demographic.setPatientStatusDate(UtilDateUtilities.StringToDate(psDate));
+        demographic.setChartNo(chart_no);
+        demographic.setOfficialLanguage(official_lang);
+        demographic.setSpokenLanguage(spoken_lang);
+        demographic.setProviderNo(primaryPhysician);
+        demographic.setSex(sex);
+        demographic.setPcnIndicator("");
+        demographic.setHcType(hc_type);
+        demographic.setHcRenewDate(UtilDateUtilities.StringToDate(hc_renew_date));
+        demographic.setFamilyDoctor("");
+        demographic.setEmail(email);
+        demographic.setAlias("");
+        demographic.setPreviousAddress("");
+        demographic.setChildren("");
+        demographic.setSourceOfIncome("");
+        demographic.setCitizenship("");
+        demographic.setSin(sin);
+        //not imported: date_joined, end_date, eff_date
+
+/*
+        if (demographic!=null && StringUtils.nullSafeEqualsIgnoreCase(demographic.getPatientStatus(), "Contact-only")) {
+        	//found contact-only demo, replace!
+        	SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd");
+            demographic.setTitle(title);
+            demographic.setMiddleNames(middleNames);
+            demographic.setAddress(address);
+            demographic.setCity(city);
+            demographic.setProvince(province);
+            demographic.setPostal(postalCode);
+            demographic.setYearOfBirth(year_of_birth);
+            demographic.setMonthOfBirth(month_of_birth);
+            demographic.setDateOfBirth(date_of_birth);
+            demographic.setHin(hin);
+            demographic.setVer(versionCode);
+            demographic.setRosterStatus(rosterStatus);
+            demographic.setRosterEnrolledTo(rosterEnrolledTo);
+
+            Date dDate;
+            try {
+            	dDate = formatter.parse(rosterDate);
+            }
+            catch( Exception e ) {
+            	dDate = null;
+            }
+
+            demographic.setRosterDate(dDate);
+
+
+            try {
+            	dDate = formatter.parse(termDate);
+            }
+            catch( Exception e ) {
+            	dDate = null;
+            }
+
+            demographic.setRosterTerminationDate(dDate);
+            demographic.setRosterTerminationReason(termReason);
+            demographic.setPatientStatus(patient_status);
+
+            try {
+            	dDate = formatter.parse(psDate);
+            }
+            catch( Exception e ) {
+            	dDate = null;
+            }
+
+            demographic.setPatientStatusDate(dDate);
+            demographic.setChartNo(chart_no);
+            demographic.setOfficialLanguage(official_lang);
+            demographic.setSpokenLanguage(spoken_lang);
+            demographic.setFamilyDoctor(primaryPhysician);
+            demographic.setSex(sex);
+            demographic.setHcType(hc_type);
+
+            try {
+            	dDate = formatter.parse(hc_renew_date);
+            }
+            catch( Exception e ) {
+            	dDate = null;
+            }
+
+            demographic.setHcRenewDate(dDate);
+            demographic.setSin(sin);
+            dd.setDemographic(loggedInInfo, demographic);
+            err_note.add("Replaced Contact-only patient "+patientName+" (Demo no="+demographicNo+")");
+
+        } else { //add patient!
+*/
+        demographicManager.addDemographic(loggedInInfo, demographic);
+        /*        }
+
+         */
+        Integer demographicNo = demographic.getDemographicNo();
+
+        if (demographicNo != null && demographicNo > 0) {
+
+            //Put enrolment history into demographicArchive
+            for (int i = 0; i < roster_status.length - 1; i++) {
+                DemographicArchive demographicArchive = archiveDemographic(demographic);
+                demographicArchive.setRosterStatus(roster_status[i]);
+                demographicArchive.setRosterDate(UtilDateUtilities.StringToDate(roster_date[i]));
+                demographicArchive.setRosterTerminationDate(UtilDateUtilities.StringToDate(term_date[i]));
+                demographicArchive.setRosterTerminationReason(term_reason[i]);
+                demographicArchive.setRosterEnrolledTo(roster_enrolledTo[i]);
+                demoArchiveDao.persist(demographicArchive);
+            }
+
+            //Patient notes: added to the patient's notes, the second one does not replace the first
+            DemographicData dd = new DemographicData();
+            if (StringUtils.filled(dNote)) {
+                dd.addDemographiccust(demographicNo.toString(), dNote);
+            }
+
+            if (StringUtils.filled(extra)) {
+                dd.addDemographiccust(demographicNo.toString(), extra);
+            }
+
+            if (!workExt.isEmpty())
+                demographicExtDao.addKey(primaryPhysician, demographicNo, "wPhoneExt", workExt);
+            if (!homeExt.isEmpty())
+                demographicExtDao.addKey(primaryPhysician, demographicNo, "hPhoneExt", homeExt);
+            if (!cellPhone.isEmpty())
+                demographicExtDao.addKey(primaryPhysician, demographicNo, "demo_cell", cellPhone);
+
+            insertIntoAdmission(demographicNo + "", uvID);
+        }
+        return demographic;
+    }
+
 
     protected String mapContentType(String contentType) {
 
-        if (".jpeg".equals(contentType) || ".jpg".equals(contentType)) {
-            return "image/jpeg";
+        if (contentType == null || contentType.trim().isEmpty()) {
+            return "application/octet-stream";
         }
-        if (".doc".equals(contentType)) {
-            return "application/msword";
+
+        // the export can already hold a MIME type such as application/pdf
+        if (contentType.contains("/")) {
+            return contentType.trim();
         }
-        if (".pdf".equals(contentType)) {
-            return "application/pdf";
+
+        String extension = contentType.trim().toLowerCase();
+        if (!extension.startsWith(".")) {
+            extension = "." + extension;
         }
-        if (".txt".equals(contentType)) {
-            return "text/plain";
+
+        switch (extension) {
+            case ".jpeg":
+            case ".jpg":
+                return "image/jpeg";
+            case ".doc":
+                return "application/msword";
+            case ".pdf":
+                return "application/pdf";
+            case ".txt":
+                return "text/plain";
+            case ".html":
+                return "text/html";
+            case ".rtf":
+                return "application/rtf";
+            default:
+                return "application/octet-stream";
         }
-        if (".html".equals(contentType)) {
-            return "text/html";
+    }
+
+    /**
+     * Makes a value safe to use inside a file name: anything but letters, digits, "-" and "_" becomes "_".
+     *
+     * @param value String the value to use, may be null
+     * @return String the safe value, empty when the value is null
+     */
+    private static String safeFileNamePart(String value) {
+        if (value == null) {
+            return "";
         }
-        if (".rtf".equals(contentType)) {
-            return "application/rtf";
-        }
-        return contentType;
+        return value.replaceAll("[^A-Za-z0-9_-]", "_");
     }
 
     /**
@@ -3352,7 +3569,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     /**
      * Validates an existing regular file against the allowed root directory.
      * Only returns files that exist AND are regular files (not directories or special files).
-     * This ensures the returned File can be used with FileUtils.copyFile without errors.
+     * This ensures the returned File can be used with Files.move without errors.
      *
      * @param file the file to validate
      * @param allowedRoot the allowed root directory
@@ -3365,7 +3582,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         // Only accept regular files, reject directories and other file types
-        // This prevents FileUtils.copyFile from failing when given a directory
+        // This prevents Files.move from failing when given a directory
         if (!file.isFile()) {
             return null;
         }
@@ -3401,6 +3618,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         // Explicit drive-letter pattern for extra defensive checking
         return normalizedPath.matches("^[A-Za-z]:[/\\\\].*");
+    }
+
+    /**
+     * Converts the XHTML commonly embedded in imported clinical notes to plain text.
+     * Block boundaries are retained as line breaks before the remaining markup is removed.
+     * Only HTML tags are removed, so plain text such as "BP < 140, HR > 100" is kept whole.
+     *
+     * @param encounter String the clinical note text from the import file, may be null
+     * @return String the note as plain text, empty when there is none
+     */
+    static String cleanEncounterText(String encounter) {
+        String text = encounter == null ? "" : encounter.trim();
+        if (text.isEmpty()) {
+            return text;
+        }
+
+        text = text.replaceAll("(?i)<\\s*br\\b[^>]*>", "\n")
+                .replaceAll("(?i)</\\s*(div|p|li|tr|h[1-6])\\s*>", "\n")
+                .replaceAll(HTML_TAG, "");
+
+        // Decode entities after removing markup so the stored note is readable plain text.
+        return StringEscapeUtils.unescapeHtml4(text)
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replaceAll("[ \\t]*\\n[ \\t]*", "\n")
+                .trim();
     }
 
     private File makeImportLog(ArrayList<String[]> demo, String dir) throws IOException {
@@ -3444,7 +3687,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 keyword[0][i] = fillUp(keyword[0][i], ' ', keyword[1][i].length());
         }
 
-        File importLog = new File(dir, "ImportEvent-" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss") + ".log");
+        File importLog = new File(dir, "CDS5_Import_Event_" + UtilDateUtilities.getToday("yyyy-MM-dd.HH.mm.ss") + ".log");
         try (BufferedWriter out = new BufferedWriter(new FileWriter(importLog))) {
             int tableWidth = 0;
             for (int i = 0; i < keyword.length; i++) {
@@ -3459,13 +3702,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             out.newLine();
 
             //general log data
-            if (importNo == 0) importNo = 1;
+            if (importNo == 0) {
+                importNo = 1;
+            }
             for (int i = 0; i < importNo; i++) {
                 for (int j = 0; j < keyword[0].length; j++) {
                     String category = keyword[0][j].trim();
                     if (category.contains("Report")) category = keyword[1][j].trim();
                     Integer occurs = entries.get(category + i);
-                    if (occurs == null) occurs = 0;
+                    if (occurs == null) {
+                        occurs = 0;
+                    }
                     out.write(fillUp(occurs.toString(), ' ', keyword[1][j].length()));
                     out.write(" |");
                 }
@@ -3485,9 +3732,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             out.write(fillUp("", '-', tableWidth));
             out.newLine();
 
-            for (int i = 0; i < importNo; i++) {
+            for (int i = 0; i < demo.size(); i++) {
                 Integer id = entries.get(PATIENTID + i);
-                if (id == null) id = 0;
+                if (id == null) {
+                    id = 0;
+                }
                 out.write(fillUp(id.toString(), ' ', column1.length()));
                 out.write(" |");
 
@@ -3520,14 +3769,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
 
-    boolean matchFileExt(String filename, String ext) {
-        if (StringUtils.empty(filename) || StringUtils.empty(ext)) return false;
-        if (filename.length() < ext.length() + 2) return false;
-        if (filename.charAt(filename.length() - ext.length() - 1) != '.') return false;
+//    boolean matchFileExt(String filename, String ext) {
+//        if (StringUtils.empty(filename) || StringUtils.empty(ext)) return false;
+//        if (filename.length() < ext.length() + 2) return false;
+//        if (filename.charAt(filename.length() - ext.length() - 1) != '.') return false;
 
-        if (filename.toLowerCase().substring(filename.length() - ext.length()).equals(ext.toLowerCase())) return true;
-        else return false;
-    }
+//        if (filename.toLowerCase().substring(filename.length() - ext.length()).equals(ext.toLowerCase())) return true;
+//        else return false;
+//    }
 
     String fillUp(String filled, char c, int size) {
         if (size >= filled.length()) {
@@ -3536,45 +3785,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
         return filled;
     }
-
-    String getCalDate(Calendar c) {
-        if (c == null) return "";
-        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd");
-        return f.format(c.getTime());
-    }
-
-    String getCalDate(Calendar c, int timeShiftInDays) {
-        if (c == null) return "";
-
-        c.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
-        return getCalDate(c);
-    }
-
-    String getCalDateTime(Calendar c) {
-        if (c == null) return "";
-
-        Calendar c1 = Calendar.getInstance();
-        c1.setTime(new Date());
-
-        //Cancel out timezone difference
-        int diff = c.getTimeZone().getRawOffset() - c1.getTimeZone().getRawOffset();
-        c.add(Calendar.MILLISECOND, diff);
-
-        //Cancel out daylight saving
-        diff = c.getTimeZone().useDaylightTime() && c.getTimeZone().inDaylightTime(c.getTime()) ? 1 : 0;
-        diff -= c1.getTimeZone().useDaylightTime() && c1.getTimeZone().inDaylightTime(c.getTime()) ? 1 : 0;
-        c.add(Calendar.HOUR, diff);
-
-        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        return f.format(c.getTime());
-    }
-
-    String getCalTime(Calendar c) {
-        if (c == null) return "";
-        SimpleDateFormat f = new SimpleDateFormat("HH:mm:ss");
-        return f.format(c.getTime());
-    }
-
 
     Map<String, List<JSONObject>> map = null;
 
@@ -3627,7 +3837,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         if (csdc.length == 2) {
             String country = csdc[0];
-            //	String province = csdc[1];
 
             List<JSONObject> divisions =
                     map.get(country);
@@ -3670,105 +3879,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return "OT"; //Other
     }
 
-    private String dateFPtoString(cdsDt.DateTimeFullOrPartial dtfp, int timeshiftInDays) {
-        try {
-            if (dtfp == null) {
-                return "";
-            }
-            if (dtfp.getFullDateTime() != null) {
-                dtfp.getFullDateTime().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDateTime(dtfp.getFullDateTime());
-            }
-            if (dtfp.getFullDate() != null) {
-                dtfp.getFullDate().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dtfp.getFullDate());
-            } else if (dtfp.getYearMonth() != null) {
-                dtfp.getYearMonth().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dtfp.getYearMonth());
-            } else if (dtfp.getYearOnly() != null) {
-                dtfp.getYearOnly().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dtfp.getYearOnly());
-            } else {
-                return "";
-            }
-        } catch (Exception e) {
-            // cannot depend on export source sending well formatted dates.
-            logger.warn("Invalid date. Returning empty value " + dtfp);
-            return "";
-        }
-    }
-
-    private String dateFPtoString(cdsDt.DateFullOrPartial dfp, int timeshiftInDays) {
-        try {
-            if (dfp == null) return "";
-
-            if (dfp.getFullDate() != null) {
-                dfp.getFullDate().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dfp.getFullDate());
-            } else if (dfp.getYearMonth() != null) {
-                dfp.getYearMonth().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dfp.getYearMonth());
-            } else if (dfp.getYearOnly() != null) {
-                dfp.getYearOnly().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
-                return getCalDate(dfp.getYearOnly());
-            } else {
-                return "";
-            }
-        } catch (Exception e) {
-            // cannot depend on export source sending well formatted dates.
-            logger.warn("Invalid date. Returning empty value " + dfp);
-            return "";
-        }
-    }
-
-    String dateFPGetPartial(cdsDt.DateFullOrPartial dfp) {
-        try {
-            if (dfp == null) return "";
-
-            if (dfp.getYearMonth() != null) return PartialDate.YEARMONTH;
-            else if (dfp.getYearOnly() != null) return PartialDate.YEARONLY;
-            else return "";
-        } catch (Exception e) {
-            // cannot depend on export source sending well formatted dates.
-            logger.warn("Invalid date. Returning empty value " + dfp);
-            return "";
-        }
-    }
-
-    String dateFPGetPartial(cdsDt.DateTimeFullOrPartial dfp) {
-        try {
-            if (dfp == null) return "";
-
-            if (dfp.getYearMonth() != null) return PartialDate.YEARMONTH;
-            else if (dfp.getYearOnly() != null) return PartialDate.YEARONLY;
-            else return "";
-        } catch (Exception e) {
-            // cannot depend on export source sending well formatted dates.
-            logger.warn("Invalid date. Returning empty value " + dfp);
-            return "";
-        }
-    }
-
-    Date dateTimeFPtoDate(cdsDt.DateTimeFullOrPartial dtfp, int timeShiftInDays) {
-        String sdate = dateFPtoString(dtfp, timeShiftInDays);
-        Date dDate = UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd HH:mm:ss");
-        if (dDate == null)
-            dDate = UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd");
-        if (dDate == null)
-            dDate = UtilDateUtilities.StringToDate(sdate, "HH:mm:ss");
-
-        return dDate;
-    }
-
-    Date dateFPtoDate(cdsDt.DateFullOrPartial dfp, int timeShiftInDays) {
-        String sdate = dateFPtoString(dfp, timeShiftInDays);
-        return UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd");
-    }
-
-    String dateOnly(String d) {
-        return UtilDateUtilities.DateToString(UtilDateUtilities.StringToDate(d), "yyyy-MM-dd");
-    }
-
     HashMap<String, String> getPersonName(cdsDt.PersonNameSimple person) {
         HashMap<String, String> name = new HashMap<String, String>();
         if (person != null) {
@@ -3800,7 +3910,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         String codingSystem = StringUtils.noNull(diagCode.getStandardCodingSystem()).toLowerCase();
 
         return codingSystem.equals("icd-9");
-        //	return (codingSystem.contains("icd") && codingSystem.contains("9"));
     }
 
     boolean isICD9(cdsDt.Code diagCode) {
@@ -3808,7 +3917,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         String codingSystem = StringUtils.noNull(diagCode.getCodingSystem()).toLowerCase();
         return codingSystem.equals("icd-9");
-        //return (codingSystem.contains("icd") && codingSystem.contains("9"));
     }
 
 
@@ -3832,7 +3940,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         if (diagCode == null) return false;
 
         String codingSystem = StringUtils.noNull(diagCode.getStandardCodingSystem()).toLowerCase();
-        //return (codingSystem.contains("icd") && codingSystem.contains("10"));
         return codingSystem.equals("icd-9-cm");
     }
 
@@ -3847,7 +3954,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     Set<CaseManagementIssue> getCMIssue(String code) {
         CaseManagementIssue cmIssu = new CaseManagementIssue();
-        cmIssu.setDemographic_no(Integer.valueOf(demographicNo));
+        cmIssu.setDemographic_no(Integer.parseInt(demographicNo));
         Issue isu = caseManagementManager.getIssueInfoByCode(StringUtils.noNull(code));
         cmIssu.setIssue_id(isu.getId());
         cmIssu.setType(isu.getType());
@@ -3863,7 +3970,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         Issue isu = caseManagementManager.getIssueInfoByCode(StringUtils.noNull(issueCode));
         if (isu != null) {
             CaseManagementIssue cmIssu = new CaseManagementIssue();
-            cmIssu.setDemographic_no(Integer.valueOf(demographicNo));
+            cmIssu.setDemographic_no(Integer.parseInt(demographicNo));
             cmIssu.setIssue_id(isu.getId());
             cmIssu.setType(isu.getType());
             cmIssu.setResolved(resolved);
@@ -3977,14 +4084,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return ret;
     }
 
-    void addMeasurementsExt(Long measurementId, String key, String val, List<MeasurementsExt> exts) {
-        if (measurementId != null && StringUtils.filled(key) && StringUtils.filled(val)) {
-            MeasurementsExt mx = new MeasurementsExt(measurementId.intValue());
-            mx.setKeyVal(key);
-            mx.setVal(StringUtils.noNull(val));
-            exts.add(mx);
-        }
-    }
+//    void addMeasurementsExt(Long measurementId, String key, String val, List<MeasurementsExt> exts) {
+//        if (measurementId != null && StringUtils.filled(key) && StringUtils.filled(val)) {
+//            MeasurementsExt mx = new MeasurementsExt(measurementId.intValue());
+//            mx.setKeyVal(key);
+//            mx.setVal(StringUtils.noNull(val));
+//            exts.add(mx);
+//        }
+//    }
 
     ProviderData getProviderByNames(String firstName, String lastName, boolean matchAll) {
         ProviderData pd = new ProviderData();
@@ -4013,6 +4120,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return getCountrySubDivCode(pcStr);
     }
 
+    /**
+     * Finds the date in residual information, for use as the note date.
+     *
+     * @param resInfo cdsDt.ResidualInformation the residual information of a CDS record
+     * @return Date the last "date" data element in yyyy-MM-dd form, or null when there is none
+     *         or it can not be read
+     * @since 2026-09-04
+     */
+    Date extractDateFromResidual(cdsDt.ResidualInformation resInfo) {
+        Date date = null;
+        for (cdsDt.ResidualInformation.DataElement dataElement : resInfo.getDataElementArray()) {
+            String dataType = dataElement.getDataType();
+            String dataValue = dataElement.getContent();
+            if ("date".equalsIgnoreCase(dataType) && dataValue != null && !dataValue.isEmpty()) {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+                try {
+                    date = sdf.parse(dataValue);
+                } catch (ParseException e) {
+                    // a date in another format keeps the import date instead of failing the import
+                    logger.warn("Residual date not in yyyy-MM-dd form, import date used");
+                }
+            }
+        }
+        return date;
+    }
+
     String getResidual(cdsDt.ResidualInformation resInfo) {
         String ret = "";
         if (resInfo == null) return ret;
@@ -4029,20 +4162,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return ret;
     }
 
-    ArrayList<String> getUniques(String[] arr) {
-        ArrayList<String> uniques = new ArrayList<String>();
-        for (int i = 0; i < arr.length; i++) {
-            boolean match = false;
-            for (String x : uniques) {
-                if (arr[i].equals(x)) {
-                    match = true;
-                    break;
-                }
-            }
-            if (!match) uniques.add(arr[i]);
-        }
-        return uniques;
-    }
+//    ArrayList<String> getUniques(String[] arr) {
+//        ArrayList<String> uniques = new ArrayList<String>();
+//        for (int i = 0; i < arr.length; i++) {
+//            boolean match = false;
+//            for (String x : uniques) {
+//                if (arr[i].equals(x)) {
+//                    match = true;
+//                    break;
+//                }
+//            }
+//            if (!match) uniques.add(arr[i]);
+//        }
+//        return uniques;
+//    }
 
     String getYN(cdsDt.YnIndicator yn) {
         if (yn == null) return "";
@@ -4133,7 +4266,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             if (StringUtils.filled(demographicNo)) {
                 title = "Patient " + patientName + " (Demographic no=" + demographicNo + ")";
             }
-            warnings.add(fillUp("---- " + title, '-', 100));
+            warnings.add(fillUp(title, '-', 100));
         }
         warnings.addAll(err_demo);
         warnings.addAll(err_data);
@@ -4153,6 +4286,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return msgs;
     }
 
+    /**
+     * Prepares a CaseManagementNote object with predefined fields and values.
+     *
+     * @param caisi_role String the role of the reporter, "1" for doctor or "2" for nurse
+     *                   (role 2 notes are hidden in the eChart); null or another value gives "1"
+     * @param uuid String the unique identifier for the note; when null or empty a new UUID is generated
+     * @return CaseManagementNote a note with the import provider, program and dates filled in
+     */
     CaseManagementNote prepareCMNote(String caisi_role, String uuid) {
         CaseManagementNote cmNote = new CaseManagementNote();
         cmNote.setUpdate_date(new Date());
@@ -4181,6 +4322,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         saveLinkNote(cmn, tableName, tableId, null);
     }
 
+    /**
+     * Saves a case management note and links it to a specified table and identifier.
+     *
+     * @param cmn CaseManagementNote the note to save; nothing is saved when its text is empty
+     * @param tableName Integer the table the note is linked to, a CaseManagementNoteLink constant
+     * @param tableId Long the id of the row in that table
+     * @param otherId String an additional identifier for the note link, may be null
+     */
     void saveLinkNote(CaseManagementNote cmn, Integer tableName, Long tableId, String otherId) {
         if (StringUtils.filled(cmn.getNote())) {
             caseManagementManager.saveNoteSimple(cmn);    //new note id created
@@ -4191,15 +4340,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             cml.setNoteId(cmn.getId()); //new note id
             cml.setOtherId(otherId);
             caseManagementManager.saveNoteLink(cml);
-        }
-    }
-
-    void saveMeasurementsExt(Long measurementId, String key, String val) {
-        if (measurementId != null && StringUtils.filled(key) && StringUtils.filled(val)) {
-            MeasurementsExt mx = new MeasurementsExt(measurementId.intValue());
-            mx.setKeyVal(key);
-            mx.setVal(StringUtils.noNull(val));
-            ImportExportMeasurements.saveMeasurementsExt(mx);
         }
     }
 
@@ -4252,7 +4392,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         return msgs;
     }
 
-    void insertIntoAdmission(String demoNo) {
+    private void insertIntoAdmission(String demoNo, String uniqueImportFileId) {
         Admission admission = new Admission();
         admission.setClientId(Integer.valueOf(demoNo));
         admission.setProviderNo(admProviderNo);
@@ -4267,49 +4407,79 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         admission.setClientStatusId(null);
         admission.setAutomaticDischarge(false);
 
-        admissionDao.saveAdmission(admission);
+        admissionManager.saveAdmission(admission);
     }
 
-    String getLabDline(LaboratoryResults labRes, int timeShiftInDays) {
-        StringBuilder s = new StringBuilder();
-        appendIfNotNull(s, "LaboratoryName", labRes.getLaboratoryName());
-        appendIfNotNull(s, "TestNameReportedByLab", labRes.getTestNameReportedByLab());
-        appendIfNotNull(s, "LabTestCode", labRes.getLabTestCode());
-        appendIfNotNull(s, "TestName", labRes.getTestName());
-        appendIfNotNull(s, "AccessionNumber", labRes.getAccessionNumber());
-
-        if (labRes.getResult() != null) {
-            appendIfNotNull(s, "Value", labRes.getResult().getValue());
-            appendIfNotNull(s, "UnitOfMeasure", labRes.getResult().getUnitOfMeasure());
+    /**
+     * Successful import.
+     * Updates the admission record for a specific patient identified by the demo number.
+     * Adds an indicator to the admission notes if the patient was imported from a batch
+     * import and marks the admission as originating from a transfer.
+     *
+     * @param demoNo                int the demo number of the patient whose admission is being updated.
+     * @param uniqueImportFileId    String a unique identifier for the import file. If provided, it is
+     *                              appended to the admission notes to track batch imports.
+     */
+    private void updateAdmission(int demoNo, String uniqueImportFileId) {
+        // the admission lookup needs a real program; the command line default "0" has none to mark
+        if (NumberUtils.toInt(programId, 0) <= 0) {
+            return;
         }
-        if (labRes.getReferenceRange() != null) {
-            LaboratoryResults.ReferenceRange ref = labRes.getReferenceRange();
-            appendIfNotNull(s, "LowLimit", ref.getLowLimit());
-            appendIfNotNull(s, "HighLimit", ref.getHighLimit());
-            appendIfNotNull(s, "ReferenceRangeText", ref.getReferenceRangeText());
-        }
+        Admission admissionRecord = admissionManager.getAdmission(programId, demoNo);
 
-        appendIfNotNull(s, "LabRequisitionDateTime", dateFPtoString(labRes.getLabRequisitionDateTime(), timeShiftInDays));
-        appendIfNotNull(s, "CollectionDateTime", dateFPtoString(labRes.getCollectionDateTime(), timeShiftInDays));
-
-        LaboratoryResults.ResultReviewer[] resultReviewers = labRes.getResultReviewerArray();
-        if (resultReviewers.length > 0) {
-            appendIfNotNull(s, "DateTimeResultReviewed", dateFPtoString(resultReviewers[0].getDateTimeResultReviewed(), timeShiftInDays));
-            appendIfNotNull(s, "OHIP ID :", resultReviewers[0].getOHIPPhysicianId());
-            cdsDt.PersonNameSimple reviewerName = resultReviewers[0].getName();
-            if (reviewerName != null) {
-                appendIfNotNull(s, "Reviewer First Name:", reviewerName.getFirstName());
-                appendIfNotNull(s, "Reviewer Last Name:", reviewerName.getLastName());
+        if (admissionRecord != null) {
+            // add indicator that this patient was imported from a batch import
+            // this can be used later to determine if a patient was imported from a batch import
+            // and avoid potential duplicates.
+            if (uniqueImportFileId != null && !uniqueImportFileId.isEmpty()) {
+                admissionRecord.setAdmissionNotes(StringUtils.noNull(admissionRecord.getAdmissionNotes()) + " <uniqueImportFileId>" + uniqueImportFileId + "</uniqueImportFileId>");
             }
+            // rare to have this set without the uuid. But it's good to know when it happens.
+            admissionRecord.setAdmissionFromTransfer(true);
+            admissionManager.saveAdmission(admissionRecord);
         }
-
-        appendIfNotNull(s, "ResultNormalAbnormalFlag", getResultNormalAbnormalFlag(labRes.getResultNormalAbnormalFlag()));
-        appendIfNotNull(s, "TestResultsInformationreportedbytheLaboratory", labRes.getTestResultsInformationReportedByTheLab());
-        appendIfNotNull(s, "NotesFromLab", labRes.getNotesFromLab());
-        appendIfNotNull(s, "PhysiciansNotes", labRes.getPhysiciansNotes());
-
-        return s.toString();
     }
+
+//    String getLabDline(LaboratoryResults labRes, int timeShiftInDays) {
+//        StringBuilder s = new StringBuilder();
+//        appendIfNotNull(s, "LaboratoryName", labRes.getLaboratoryName());
+//        appendIfNotNull(s, "TestNameReportedByLab", labRes.getTestNameReportedByLab());
+//        appendIfNotNull(s, "LabTestCode", labRes.getLabTestCode());
+//        appendIfNotNull(s, "TestName", labRes.getTestName());
+//        appendIfNotNull(s, "AccessionNumber", labRes.getAccessionNumber());
+//
+//        if (labRes.getResult() != null) {
+//            appendIfNotNull(s, "Value", labRes.getResult().getValue());
+//            appendIfNotNull(s, "UnitOfMeasure", labRes.getResult().getUnitOfMeasure());
+//        }
+//        if (labRes.getReferenceRange() != null) {
+//            LaboratoryResults.ReferenceRange ref = labRes.getReferenceRange();
+//            appendIfNotNull(s, "LowLimit", ref.getLowLimit());
+//            appendIfNotNull(s, "HighLimit", ref.getHighLimit());
+//            appendIfNotNull(s, "ReferenceRangeText", ref.getReferenceRangeText());
+//        }
+//
+//        appendIfNotNull(s, "LabRequisitionDateTime", Util.dateFPtoString(labRes.getLabRequisitionDateTime(), timeShiftInDays));
+//        appendIfNotNull(s, "CollectionDateTime", Util.dateFPtoString(labRes.getCollectionDateTime(), timeShiftInDays));
+//
+//        LaboratoryResults.ResultReviewer[] resultReviewers = labRes.getResultReviewerArray();
+//        if (resultReviewers.length > 0) {
+//            appendIfNotNull(s, "DateTimeResultReviewed", Util.dateFPtoString(resultReviewers[0].getDateTimeResultReviewed(), timeShiftInDays));
+//            appendIfNotNull(s, "OHIP ID :", resultReviewers[0].getOHIPPhysicianId());
+//            cdsDt.PersonNameSimple reviewerName = resultReviewers[0].getName();
+//            if (reviewerName != null) {
+//                appendIfNotNull(s, "Reviewer First Name:", reviewerName.getFirstName());
+//                appendIfNotNull(s, "Reviewer Last Name:", reviewerName.getLastName());
+//            }
+//        }
+//
+//        appendIfNotNull(s, "ResultNormalAbnormalFlag", getResultNormalAbnormalFlag(labRes.getResultNormalAbnormalFlag()));
+//        appendIfNotNull(s, "TestResultsInformationreportedbytheLaboratory", labRes.getTestResultsInformationReportedByTheLab());
+//        appendIfNotNull(s, "NotesFromLab", labRes.getNotesFromLab());
+//        appendIfNotNull(s, "PhysiciansNotes", labRes.getPhysiciansNotes());
+//
+//        return s.toString();
+//    }
 
     void appendIfNotNull(StringBuilder s, String name, String object) {
         if (object != null) {
@@ -4331,7 +4501,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     DemographicArchive archiveDemographic(Demographic d) {
         DemographicArchive da = new DemographicArchive();
 
-        da.setDemographicNo(Integer.valueOf(d.getDemographicNo()));
+        da.setDemographicNo(d.getDemographicNo());
         da.setFirstName(d.getFirstName());
         da.setLastName(d.getLastName());
         da.setTitle(d.getTitle());
@@ -4416,7 +4586,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     private static Integer saveRxAllergy(Integer demographicNo, Date entryDate, String description, Integer typeCode, String reaction, Date startDate, String severity, String regionalId, String lifeStage, boolean intolerance, boolean nonDrug) {
 
-        AllergyDao allergyDao = (AllergyDao) SpringUtils.getBean(AllergyDao.class);
+        AllergyDao allergyDao = SpringUtils.getBean(AllergyDao.class);
 
         Allergy allergy = new Allergy();
         allergy.setDemographicNo(demographicNo);
@@ -4482,21 +4652,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      */
 
 
-    /*
-     * Get a new array of only the results which have a matching accessing number
-     */
-    private LaboratoryResults[] filterByAccession(LaboratoryResults[] labResultArr, String accession) {
-        List<LaboratoryResults> filteredList = new ArrayList<LaboratoryResults>();
-
-        for (LaboratoryResults result : labResultArr) {
-            if (accession.equals(result.getAccessionNumber())) {
-                filteredList.add(result);
-            }
-        }
-        return filteredList.toArray(new LaboratoryResults[filteredList.size()]);
-    }
-
-
 	/*
     String[] _accession = new String[labResultArr.length]; //accessionNumber
     String[] _coll_date = new String[labResultArr.length]; //collectionDateTime
@@ -4516,211 +4671,143 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
 */
 
-    private Long findMeasurementId(Integer labNo, String testName) {
-        Integer measId = measurementsExtDao.getMeasurementIdByLabNoAndTestName(labNo.toString(), testName);
-        if (measId != null) {
-            return Long.valueOf(measId);
-        } else {
-            return null;
+//    private Long findMeasurementId(Integer labNo, String testName) {
+//        Integer measId = measurementsExtDao.getMeasurementIdByLabNoAndTestName(labNo.toString(), testName);
+//        if (measId != null) {
+//            return Long.valueOf(measId);
+//        } else {
+//            return null;
+//        }
+//    }
+
+    private void importLabs(LoggedInInfo loggedInInfo, LaboratoryResults[] labResultArr) {
+
+        /*
+         * Batch the results into groups by accession number
+         */
+        Map<String, List<LaboratoryResults>> groupedResults = new LinkedHashMap<>();
+        for (LaboratoryResults result : labResultArr) {
+            String fillerOrderNumber = result.getAccessionNumber();
+            if (StringUtils.filled(fillerOrderNumber)) {
+                String accession = Util.calculateAccessionFromFillerOrder(fillerOrderNumber);
+                groupedResults.computeIfAbsent(accession, key -> new ArrayList<>()).add(result);
+            } else {
+                groupedResults.put(UUID.randomUUID().toString(), Collections.singletonList(result));
+            }
+        }
+
+        /*
+         * Process each batch of results
+         */
+        for (List<LaboratoryResults> reportResults : groupedResults.values()) {
+            try {
+                HL7CreateFile hl7CreateFile = new HL7CreateFile(demographic);
+                String observationMsg = hl7CreateFile.generateHL7(reportResults);
+                String type = hl7CreateFile.getLabType();
+                int labNo = saveAndParseLab(loggedInInfo, observationMsg.replace("\r", "\r\n").getBytes(StandardCharsets.UTF_8), type);
+                if (labNo > 0) {
+                    // The lab parser links the lab only when it finds the patient; link it here when it did not
+                    if (patientLabRoutingDao.findByLabNoAndLabType(labNo, "HL7").isEmpty()) {
+                        patientLabRoutingDao.persist(new PatientLabRouting(labNo, "HL7", Integer.parseInt(demographicNo)));
+                    }
+
+                    // enter physician review details into provider lab routing.
+                    Map<String, ProviderLabRoutingModel> providerLabRoutingQueue = hl7CreateFile.getProviderLabRoutingQueue();
+                    providerLabRoutingQueue.forEach((reviewer, providerLabRoutingModel) -> {
+                        providerLabRoutingModel.setLabNo(labNo);
+                    });
+
+                    // The first entry replaces the routing row the lab parser wrote, so the lab is not routed twice.
+                    // That row is updated by lab number AND lab type: a document can have the same number.
+                    // Further reviewers are added as new rows.
+                    List<ProviderLabRoutingModel> providerLabRoutings = new ArrayList<>(providerLabRoutingQueue.values());
+                    if (!providerLabRoutings.isEmpty()) {
+                        List<ProviderLabRoutingModel> parserRoutings = providerLabRoutingDao.findAllLabRoutingByIdandType(labNo, "HL7");
+                        if (parserRoutings.isEmpty()) {
+                            providerLabRoutingDao.batchPersist(providerLabRoutings);
+                        } else {
+                            ProviderLabRoutingModel first = providerLabRoutings.get(0);
+                            ProviderLabRoutingModel parserRouting = parserRoutings.get(0);
+                            parserRouting.setProviderNo(first.getProviderNo());
+                            parserRouting.setStatus(first.getStatus());
+                            parserRouting.setComment(first.getComment());
+                            parserRouting.setTimestamp(first.getTimestamp());
+                            providerLabRoutingDao.merge(parserRouting);
+                            if (providerLabRoutings.size() > 1) {
+                                providerLabRoutingDao.batchPersist(new ArrayList<>(providerLabRoutings.subList(1, providerLabRoutings.size())));
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                logger.error("Error processing lab data", e);
+                importErrors.add("Error processing lab data: " + e.getMessage());
+            }
+//            finally {
+//                /*
+//                 * Dump a summary of the lab results into the encounternote table as
+//                 * archived. Just in case the lab does not render properly.
+//                 * preferred to leave this commented out until it's needed.
+//                 * the casenotes table gets too cluttered.
+//                 */
+//                String labInfo = getLabDline(labResult, 0);
+//                labInfo = cleanEncounterText(labInfo);
+//                if (StringUtils.filled(labInfo)) {
+//                    String dump = Util.addHeading("imported.CDS.5", "Lab", labResult.getTestName());
+//                    dump = Util.addLine(dump, labInfo);
+//                    CaseManagementNote cmNote = prepareCMNote("2", null);
+//                    DateTimeFullOrPartial dateTime = labResult.getCollectionDateTime();
+//                    if (dateTime == null) {
+//                        dateTime = labResult.getLabRequisitionDateTime();
+//                    }
+//                    if (dateTime != null) {
+//                        cmNote.setObservation_date(Util.dateTimeFPtoDate(dateTime, 0));
+//                    }
+//                    cmNote.setArchived(true);
+//                    cmNote.setNote(dump);
+//                    saveLinkNote(cmNote, CaseManagementNoteLink.LABTEST, (long) labNo);
+//                }
+//            }
         }
     }
 
-    private void importLabs(LoggedInInfo loggedInInfo, LaboratoryResults[] labResultArr) {
-        List<String> accessionsDone = new ArrayList<String>();
+    /**
+     * Saves and parses an HL7 lab file.
+     * Save the HL7 text to the file system and then
+     * parse the lab results into the database.
+     * This process also extracts all of the mapped measurements into the measurement table.
+     *
+     * @param loggedInInfo LoggedInInfo the logged-in user information required to process the lab
+     * @param hl7Bytes byte[] the HL7 data to be saved and parsed
+     * @param type String the type of the handler to be used for parsing the HL7 file
+     * @return int the last lab number if the parsing and saving operation is successful, or 0 if the operation fails
+     * @throws Exception if the HL7 file cannot be saved or parsed
+     */
+    private int saveAndParseLab(LoggedInInfo loggedInInfo, byte[] hl7Bytes, String type) throws Exception {
+        try (InputStream saveStream = new ByteArrayInputStream(hl7Bytes);
+             InputStream uploadStream = new ByteArrayInputStream(hl7Bytes)) {
+            String savedHL7Path = Utilities.saveFile(saveStream, "Lab." + sdf.format(new Date()) + ".import.hl7");
+            Path file = Paths.get(savedHL7Path);
+            int checkFileUploadedSuccessfully = FileUploadCheck.addFile(file.getFileName().toString(), uploadStream, admProviderNo);
 
-        for (LaboratoryResults labResult : labResultArr) {
-            if (StringUtils.filled(labResult.getAccessionNumber()) && accessionsDone.contains(labResult.getAccessionNumber())) {
-                continue;
-            }
+            if (checkFileUploadedSuccessfully != FileUploadCheck.UNSUCCESSFUL_SAVE) {
+                logger.debug("savedHL7Path: {}", savedHL7Path);
+                logger.info("Saving lab type:{}", type);
+                MessageHandler msgHandler = HandlerClassFactory.getHandler(type);
 
-            try {
-                //find others with same accession number
-                LaboratoryResults[] reportResults = null;
-                if (StringUtils.filled(labResult.getAccessionNumber())) {
-                    reportResults = filterByAccession(labResultArr, labResult.getAccessionNumber());
-                    accessionsDone.add(labResult.getAccessionNumber());
-                } else {
-                    reportResults = new LaboratoryResults[]{labResult};
+                logger.info("Using message handler: {}", msgHandler.getClass().getName());
+
+                if (msgHandler.parse(loggedInInfo, "imported.CDS.5", savedHL7Path, checkFileUploadedSuccessfully, "") != null) {
+                    addOneEntry(LABS);
+                    return msgHandler.getLastLabNo();
                 }
-
-                SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddkkmmssSS");
-                String filename = "Lab." + sdf.format(new Date()) + ".import.hl7";
-                HL7CreateFile hl7CreateFile = new HL7CreateFile(demographic);
-                String observationMsg = hl7CreateFile.generateHL7(Arrays.asList(reportResults));
-
-                InputStream formFileIs = null;
-                InputStream localFileIs = null;
-
-                Integer labNo = null;
-                try {
-                    String type = hl7CreateFile.LAB_TYPE;
-
-                    InputStream stream = new ByteArrayInputStream(observationMsg.replace("\r", "\r\n").getBytes(StandardCharsets.UTF_8));
-                    String filePath = Utilities.saveFile(stream, filename);
-                    File file = new File(filePath);
-
-                    localFileIs = new FileInputStream(filePath);
-
-                    int checkFileUploadedSuccessfully = FileUploadCheck.addFile(file.getName(), localFileIs, admProviderNo);
-
-                    if (checkFileUploadedSuccessfully != FileUploadCheck.UNSUCCESSFUL_SAVE) {
-                        logger.debug("File uploaded successfully");
-                        logger.debug("Type: {}", type);
-                        MessageHandler msgHandler = HandlerClassFactory.getHandler(type);
-                        if (msgHandler != null) {
-                            logger.debug("MESSAGE HANDLER " + msgHandler.getClass().getName());
-                        }
-
-                        if (msgHandler instanceof CMLHandler && ((CMLHandler) msgHandler).parse(loggedInInfo, getClass().getSimpleName(), filePath, checkFileUploadedSuccessfully, "") != null) {
-                            labNo = ((CMLHandler) msgHandler).getLastLabNo();
-                            logger.info("successfully added lab");
-                            addOneEntry(LABS);
-                        } else if (msgHandler instanceof GDMLHandler && ((GDMLHandler) msgHandler).parse(loggedInInfo, getClass().getSimpleName(), filePath, checkFileUploadedSuccessfully, "") != null) {
-                            labNo = ((GDMLHandler) msgHandler).getLastLabNo();
-                            logger.info("successfully added lab");
-                            addOneEntry(LABS);
-                        } else if (msgHandler instanceof MDSHandler && ((MDSHandler) msgHandler).parse(loggedInInfo, getClass().getSimpleName(), filePath, checkFileUploadedSuccessfully, "") != null) {
-                            labNo = ((MDSHandler) msgHandler).getLastLabNo();
-                            logger.info("successfully added lab");
-                            addOneEntry(LABS);
-                        } else if (msgHandler instanceof ExcellerisOntarioHandler && ((ExcellerisOntarioHandler) msgHandler).parse(loggedInInfo, getClass().getSimpleName(), filePath, checkFileUploadedSuccessfully, "") != null) {
-                            labNo = ((ExcellerisOntarioHandler) msgHandler).getLastLabNo();
-                            logger.info("successfully added lab");
-                            addOneEntry(LABS);
-                        } else if (msgHandler instanceof PATHL7Handler && ((PATHL7Handler) msgHandler).parse(loggedInInfo, getClass().getSimpleName(), filePath, checkFileUploadedSuccessfully, "") != null) {
-                            labNo = ((PATHL7Handler) msgHandler).getLastLabNo();
-                            logger.info("successfully added lab");
-                            addOneEntry(LABS);
-                        } else {
-                            importErrors.add("Unregcognized lab facility: " + type);
-                        }
-                    }
-                } catch (Exception e) {
-                    logger.error("Error: ", e);
-                    importErrors.add("Error adding lab");
-                } finally {
-                    IOUtils.closeQuietly(formFileIs);
-                    IOUtils.closeQuietly(localFileIs);
-                }
-
-
-                if (labNo != null) {
-                    Hl7textResultsData.populateMeasurementsTable(labNo.toString(), demographicNo);
-
-                    patientLabRoutingDao.persist(new PatientLabRouting(labNo, "HL7", Integer.parseInt(demographicNo)));
-
-                    DateTimeFullOrPartial dt = labResult.getLabRequisitionDateTime();
-                    if (dt == null) {
-                        dt = labResult.getCollectionDateTime();
-                    }
-
-                    LabRequestReportLink.save(null, null, dateFPtoString(dt, 0), "labPatientPhysicianInfo", labNo.longValue());
-
-                    List<ProviderLabRoutingModel> providerLabRoutingQueue = new ArrayList<>();
-
-                    if (StringUtils.filled(demographic.getProviderNo())) {
-                        providerLabRoutingQueue.add(new ProviderLabRoutingModel(demographic.getProviderNo(), labNo, "N", "", new Date(), "HL7"));
-                    }
-
-                    for (ResultReviewer resultReviewer : labResult.getResultReviewerArray()) {
-                        Date reviewDate = dateTimeFPtoDate(resultReviewer.getDateTimeResultReviewed(), 0);
-
-                        String reviewer = writeProviderData(resultReviewer.getName().getFirstName(), resultReviewer.getName().getLastName(), resultReviewer.getOHIPPhysicianId(), null);
-
-                        String reviewerComment = "";
-                        if (StringUtils.filled(labResult.getPhysiciansNotes())) {
-                            reviewerComment = labResult.getPhysiciansNotes();
-                        }
-
-                        String status = StringUtils.filled(reviewer) ? "A" : "N";
-                        reviewer = status.equals("A") ? reviewer : "0";
-
-                        providerLabRoutingQueue.add(new ProviderLabRoutingModel(reviewer, labNo, status, reviewerComment, reviewDate, "HL7"));
-                    }
-
-                    providerLabRoutingDao.batchPersist(providerLabRoutingQueue);
-
-                    List<MeasurementsExt> measurementsExtsToSave = new ArrayList<>();
-                    for (int x = 0; x < reportResults.length; x++) {
-                        LaboratoryResults result = reportResults[x];
-                        Long measId = findMeasurementId(labNo, result.getTestNameReportedByLab());
-                        HashMap<String, MeasurementsExt> measurementsExtMap = new HashMap<String, MeasurementsExt>();
-
-                        if (measId != null) {
-                            measurementsExtMap = measurementsExtDao.getMeasurementsExtMapByMeasurementId(measId.intValue());
-
-                            if (StringUtils.filled(result.getNotesFromLab()) && measurementsExtMap.get("comments") == null) {
-                                addMeasurementsExt(measId, "comments", result.getNotesFromLab(), measurementsExtsToSave);
-                            }
-
-                            String annotation = labResult.getPhysiciansNotes();
-                            if (StringUtils.filled(annotation)) {
-                                if (measurementsExtMap.get("other_id") == null) {
-                                    addMeasurementsExt(measId, "other_id", "0-0", measurementsExtsToSave);
-                                }
-                                CaseManagementNote cmNote = prepareCMNote("2", null);
-                                cmNote.setNote(annotation);
-                                saveLinkNote(cmNote, CaseManagementNoteLink.LABTEST, labNo.longValue(), "0-0");
-                            }
-
-                            String olis_status = result.getTestResultStatus();
-                            if (StringUtils.filled(olis_status)) {
-                                if (measId != null && measurementsExtMap.get("olis_status") == null) {
-                                    addMeasurementsExt(measId, "olis_status", olis_status, measurementsExtsToSave);
-                                }
-                            }
-
-                            if (result.getBlockedTestResult() != null && "Y".equals(result.getBlockedTestResult().toString()) && measurementsExtMap.get("reportBlocked") == null) {
-                                addMeasurementsExt(measId, "reportBlocked", "Y", measurementsExtsToSave);
-                            }
-
-                            if (result.isSetTestName() && measurementsExtMap.get("name_internal") == null) {
-                                addMeasurementsExt(measId, "name_internal", result.getTestName(), measurementsExtsToSave);
-                            }
-
-                            if (result.isSetReferenceRange()) {
-                                if (StringUtils.filled(result.getReferenceRange().getReferenceRangeText()) && measurementsExtMap.get("range") == null) {
-                                    addMeasurementsExt(measId, "range", result.getReferenceRange().getReferenceRangeText(), measurementsExtsToSave);
-                                }
-
-                                if (StringUtils.filled(result.getReferenceRange().getLowLimit()) && StringUtils.filled(result.getReferenceRange().getHighLimit())
-                                        && measurementsExtMap.get("range") == null && measurementsExtMap.get("minimum") == null && measurementsExtMap.get("maximum") == null) {
-                                    addMeasurementsExt(measId, "range", result.getReferenceRange().getLowLimit() + "-" + result.getReferenceRange().getHighLimit(), measurementsExtsToSave);
-                                    addMeasurementsExt(measId, "minimum", result.getReferenceRange().getLowLimit(), measurementsExtsToSave);
-                                    addMeasurementsExt(measId, "maximum", result.getReferenceRange().getHighLimit(), measurementsExtsToSave);
-                                } else {
-                                    if (StringUtils.filled(result.getReferenceRange().getLowLimit()) && measurementsExtMap.get("minimum") == null) {
-                                        addMeasurementsExt(measId, "minimum", result.getReferenceRange().getLowLimit(), measurementsExtsToSave);
-                                    }
-
-                                    if (StringUtils.filled(result.getReferenceRange().getHighLimit()) && measurementsExtMap.get("maximum") == null) {
-                                        addMeasurementsExt(measId, "maximum", result.getReferenceRange().getHighLimit(), measurementsExtsToSave);
-                                    }
-
-                                    if (StringUtils.filled(result.getReferenceRange().getLowLimit()) && StringUtils.filled(result.getReferenceRange().getHighLimit()) && measurementsExtMap.get("range") == null) {
-                                        addMeasurementsExt(measId, "range", result.getReferenceRange().getLowLimit() + "-" + result.getReferenceRange().getHighLimit(), measurementsExtsToSave);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    measurementsExtDao.batchPersist(measurementsExtsToSave, 50);
-
-                    String labInfo = getLabDline(labResult, 0);
-                    if (StringUtils.filled(labInfo)) {
-                        String dump = Util.addLine("imported.cms5.2017.06", labInfo);
-                        CaseManagementNote cmNote = prepareCMNote("2", null);
-                        cmNote.setNote(dump);
-                        saveLinkNote(cmNote, CaseManagementNoteLink.LABTEST, labNo.longValue(), "0-0");
-                    }
-                }
-
-            } catch (Exception e) {
-                logger.error("error", e);
-                importErrors.add("Error processing lab data");
+                // the lab was not added: say so in the import log, as before
+                importErrors.add("Unregcognized lab facility: " + type);
+            } else {
+                logger.error("Lab has been uploaded previously or failed to upload {}", file.getFileName().toString());
             }
         }
+        return 0;
     }
 
     //"Confirmed, Cancelled, No-Show, No-Cancellation Allowed and other descriptors possible"
@@ -4729,11 +4816,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         if (status.equals(as.getDescription())) {
             return as.getStatus();
         }
-/*
-		if("Confirmed".equals(status) && "Here".equals(as.getDescription())) {
-			return as.getStatus();
-		}
-*/
         if ("No-Show".equals(status) && "No Show".equals(as.getDescription())) {
             return as.getStatus();
         }
@@ -4795,32 +4877,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 (blue.length() == 1 ? "0" + blue : blue);
     }
 
-//	protected String getImportStatus() {
-//		//create if necessary
-//		 AppointmentStatusDao appointmentStatusDao = SpringUtils.getBean(AppointmentStatusDao.class);
-//		 AppointmentStatus importedStatus = null;
-//		 for(AppointmentStatus as : appointmentStatusDao.findAll()) {
-//			 if(as.getDescription().equals("Imported")) {
-//				 importedStatus = as;
-//				 break;
-//			 }
-//		 }
-//		 if(importedStatus == null) {
-//			 importedStatus = new AppointmentStatus();
-//			 importedStatus.setActive(1);
-//			 importedStatus.setColor("#DDDDDD");
-//			 importedStatus.setDescription("Imported");
-//			 importedStatus.setEditable(1);
-//			 importedStatus.setIcon("5.gif");
-//			 if(appointmentStatusDao.findByStatus("i") == null) {
-//				 importedStatus.setStatus("i");
-//			 } else {
-//				 importedStatus.setStatus("I");
-//			 }
-//			 appointmentStatusDao.persist(importedStatus);
-//		 }
-//		return importedStatus.getStatus();
-//	}
 
     String tryToMapRoute(String route) {
         String ret = "";
@@ -4888,5 +4944,220 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
     public void setCourseId(String courseId) {
         this.courseId = courseId;
+    }
+
+    /**
+     * Parses an import file with the OMD CDS schema and with DOCTYPE and external entities turned off,
+     * so a file cannot read other files from the server (XXE) or blow up memory (XML bomb).
+     *
+     * @param f File the patient XML file
+     * @param err_data ArrayList&lt;String&gt; the patient's import errors; a file that cannot be parsed is added here
+     * @return Document the parsed file, or null when it cannot be parsed
+     */
+    /**
+     * Reads an import file, checks it against the OMD CDS schema and returns the parsed record.
+     * Schema problems do not stop the import: they are added to the import log.
+     *
+     * @param f File the CDS XML file
+     * @param err_data ArrayList&lt;String&gt; the import log messages for this patient, schema problems are added here
+     * @return OmdCdsDocument.OmdCds the parsed CDS record
+     * @throws Exception when the file cannot be read or is not well formed (or has a DOCTYPE)
+     */
+    private static OmdCdsDocument.OmdCds validateImport(File f, ArrayList<String> err_data) throws Exception {
+
+        ImportValidationHandler validationHandler = new ImportValidationHandler();
+        DocumentBuilder builder = getImportFactory().newDocumentBuilder();
+        /*
+         * Without an explicit error handler the parser sends schema violations to its
+         * own default handler, which prints them to stderr and carries on. Only
+         * well-formedness (fatal) errors would ever reach the catch block below, so
+         * every schema violation would be lost.
+         */
+        builder.setErrorHandler(validationHandler);
+        OmdCdsDocument.OmdCds doc = OmdCdsDocument.Factory.parse(builder.parse(f), getXmlOptions()).getOmdCds();
+
+        /*
+         * Schema violations do not stop the parse, so report whatever was collected
+         * regardless of whether a document came back.
+         */
+        if (validationHandler.hasMessages()) {
+            // the file name can hold the patient's name, so only the counts are logged
+            logger.debug(String.format("An import XML file failed schema validation: %d error(s), %d warning(s)",
+                    validationHandler.getErrorCount(), validationHandler.getWarningCount()));
+            String validationMessage = String.format("XML file %s failed schema validation: %d error(s), %d warning(s)",
+                    f.getName(), validationHandler.getErrorCount(), validationHandler.getWarningCount());
+            err_data.add(validationMessage);
+            err_data.addAll(validationHandler.getMessages());
+        }
+        return doc;
+    }
+
+    /**
+     * Retrieves a thread-safe instance of a pre-configured DocumentBuilderFactory
+     * specifically designed for importing XML data. The factory enforces secure
+     * XML processing and validates XML documents against a predefined schema to
+     * ensure structural integrity and prevent external entity attacks.
+     *
+     * @return DocumentBuilderFactory a configured factory for XML parsing
+     * @throws Exception if the schema is missing or an error occurs while configuring the factory
+     */
+    private static DocumentBuilderFactory getImportFactory() throws Exception {
+        DocumentBuilderFactory factory = importFactory;
+        if (factory == null) {
+            synchronized (ImportDemographicDataAction42Action.class) {
+                factory = importFactory;
+                if (factory == null) {
+                    URL url = ImportDemographicDataAction42Action.class.getResource(
+                            "/omdDataMigration/EMR_Data_Migration_Schema.xsd");
+                    if (url == null) {
+                        throw new IOException("Import schema is missing from the classpath");
+                    }
+                    SchemaFactory xsdFactory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                    factory = DocumentBuilderFactory.newInstance();
+                    factory.setNamespaceAware(true);
+                    factory.setSchema(xsdFactory.newSchema(url));
+                    hardenAgainstEntityAttacks(factory);
+                    importFactory = factory;
+                }
+            }
+        }
+        return factory;
+    }
+
+    /**
+     * The same hardening as {@link #getImportFactory()}, without the schema.
+     *
+     * Used where a file is re-read after it has already been through validateImport(): the
+     * parse still has to be safe, but running the whole document through schema validation a
+     * second time would double the cost of every import and produce no signal that the first
+     * pass did not already collect.
+     *
+     * @param xmlF File the CDS XML file to read
+     * @return OmdCdsDocument.OmdCds the parsed CDS document
+     * @throws Exception when the file cannot be read, is not well formed or has a DOCTYPE
+     */
+    private static OmdCdsDocument.OmdCds parseXML(File xmlF) throws Exception {
+        DocumentBuilder builder = getSafeParseFactory().newDocumentBuilder();
+        builder.setErrorHandler(new ImportValidationHandler());
+        return OmdCdsDocument.Factory.parse(builder.parse(xmlF), getXmlOptions()).getOmdCds();
+    }
+
+    /**
+     * XmlBeans options that read the document as an OMD CDS document.
+     *
+     * @return XmlOptions the parse options
+     */
+    private static XmlOptions getXmlOptions() {
+        XmlOptions opts = new XmlOptions();
+        opts.setDocumentType(OmdCdsDocument.Factory.newInstance().schemaType());
+        return opts;
+    }
+
+    /**
+     * Retrieves a thread-safe, hardened DocumentBuilderFactory without a schema.
+     *
+     * @return DocumentBuilderFactory the shared hardened factory
+     * @throws Exception if a parser feature cannot be set
+     */
+    private static DocumentBuilderFactory getSafeParseFactory() throws Exception {
+        DocumentBuilderFactory factory = safeParseFactory;
+        if (factory == null) {
+            synchronized (ImportDemographicDataAction42Action.class) {
+                factory = safeParseFactory;
+                if (factory == null) {
+                    factory = DocumentBuilderFactory.newInstance();
+                    factory.setNamespaceAware(true);
+                    hardenAgainstEntityAttacks(factory);
+                    safeParseFactory = factory;
+                }
+            }
+        }
+        return factory;
+    }
+
+    /**
+     * Refuses DOCTYPE declarations outright, which is what makes an imported file safe to parse.
+     *
+     * A DOCTYPE can declare nested internal entities that expand geometrically - roughly 300
+     * bytes of declarations expand to tens of megabytes, and a few more levels exhaust the heap
+     * AKA: the billion laughs attack. Rejecting the declaration also removes external general and parameter
+     * entities as a class, so a CDS file cannot reference anything off the local disk or network
+     * regardless of which parser implementation is on the classpath.
+     *
+     * @param factory DocumentBuilderFactory the factory to harden
+     * @throws Exception if a parser feature cannot be set
+     */
+    private static void hardenAgainstEntityAttacks(DocumentBuilderFactory factory) throws Exception {
+        // Use parser features rather than ACCESS_EXTERNAL_* attributes. The latter are
+        // not implemented by the older XML parser bundled with some supported runtimes.
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+    }
+
+    /**
+     * Helper class
+     * Collects the schema validation problems the parser reports while reading an
+     * import file, so they can be written to the import log instead of being
+     * discarded by the parser's default error handler.
+     */
+    private static class ImportValidationHandler implements ErrorHandler {
+
+        /** Cap on messages handed back to the import log. */
+        private static final int MAX_REPORTED = 50;
+
+        private final List<String> messages = new ArrayList<String>();
+        private int errorCount = 0;
+        private int warningCount = 0;
+
+        @Override
+        public void warning(SAXParseException e) {
+            warningCount++;
+            collect("warning", e);
+        }
+
+        @Override
+        public void error(SAXParseException e) {
+            errorCount++;
+            collect("error", e);
+        }
+
+        @Override
+        public void fatalError(SAXParseException e) throws SAXException {
+            errorCount++;
+            collect("fatal error", e);
+            // the document is not well formed - nothing useful can be parsed from here on
+            throw e;
+        }
+
+        private void collect(String severity, SAXParseException e) {
+            String message = String.format("%s at line %d, column %d: %s",
+                    severity, e.getLineNumber(), e.getColumnNumber(), e.getMessage());
+            // the parser message can quote values from the file (patient data), so only the position is logged
+            logger.warn("Import XML validation {} at line {}, column {}", severity, e.getLineNumber(), e.getColumnNumber());
+            if (messages.size() < MAX_REPORTED) {
+                messages.add(message);
+            } else if (messages.size() == MAX_REPORTED) {
+                messages.add("... remaining validation messages suppressed");
+            }
+        }
+
+        boolean hasMessages() {
+            return !messages.isEmpty();
+        }
+
+        List<String> getMessages() {
+            return messages;
+        }
+
+        int getErrorCount() {
+            return errorCount;
+        }
+
+        int getWarningCount() {
+            return warningCount;
+        }
     }
 }

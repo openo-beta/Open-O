@@ -63,8 +63,8 @@ public final class HandlerClassFactory {
 
         logger.info("HandlerClassFactory.getHandler: Getting handler for type: " + type);
         
-        if (type == null || type.equals("")) {
-            logger.debug("Type not specified using Default Handler");
+        if (type == null || type.isEmpty()) {
+            logger.info("Lab type not specified, using Default Handler");
             return (new DefaultHandler());
         }
         try (InputStream is = HandlerClassFactory.class.getClassLoader().getResourceAsStream("ca/openosp/openo/lab/ca/all/upload/message_config.xml")) {

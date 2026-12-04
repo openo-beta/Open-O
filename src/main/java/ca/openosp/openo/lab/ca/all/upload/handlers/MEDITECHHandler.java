@@ -246,4 +246,9 @@ public class MEDITECHHandler implements MessageHandler {
         return file;
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }
