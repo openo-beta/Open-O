@@ -316,6 +316,11 @@ public class NoteDisplayNonNote implements NoteDisplay {
         return false;
     }
 
+    @Override
+    public boolean isFaxNote() {
+        return false;
+    }
+
     public Date getCreated() {
         return created;
     }

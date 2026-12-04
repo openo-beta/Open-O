@@ -93,8 +93,9 @@
 
 
     <link rel="stylesheet" type="text/css" href="<%= request.getContextPath() %>/oscarEncounter/encounterStyles.css">
+    <%-- A fax whose Fax Note failed keeps the window open, so staff see the warning --%>
     <body topmargin="0" leftmargin="0" vlink="#0000FF"
-          onload="finishPage(5);">
+          onload="${ faxNoteFailed ? '' : 'finishPage(5);' }">
     <!--  -->
     <table class="MainTable" id="scrollNumber1" name="encounterTable">
         <tr class="MainTableTopRow">
@@ -128,10 +129,19 @@
                             <td>Printing Consultation form.....</td>
                         </c:if>
                     </tr>
-                    <tr>
-                        <td><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.oscarConsultationRequest.ConfirmConsultationRequest.msgClose5Sec"/>
-                        </td>
-                    </tr>
+                    <c:choose>
+                        <c:when test="${ faxNoteFailed }">
+                            <tr>
+                                <td style="color: red;">The fax was added to the outgoing queue, but its Fax Note couldn't be added to the patient's chart.</td>
+                            </tr>
+                        </c:when>
+                        <c:otherwise>
+                            <tr>
+                                <td><fmt:setBundle basename="oscarResources"/><fmt:message key="oscarEncounter.oscarConsultationRequest.ConfirmConsultationRequest.msgClose5Sec"/>
+                                </td>
+                            </tr>
+                        </c:otherwise>
+                    </c:choose>
                     <tr>
                         <td><a href="javascript: BackToOscar();"> <fmt:setBundle basename="oscarResources"/><fmt:message key="global.btnClose"/> </a></td>
                     </tr>

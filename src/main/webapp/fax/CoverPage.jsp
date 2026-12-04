@@ -116,6 +116,10 @@
             margin-left: 15px;
         }
 
+        #internalComment_container {
+            padding-left: 20px;
+        }
+
         ul.ui-widget {
             margin: 10px;
             max-width: 100%;
@@ -327,17 +331,18 @@
 								  				<label></label>
 											      <input type="text" class="form-control" value="<e:forHtmlAttribute value='${ recipient.name }' /> <e:forHtmlAttribute value='${ recipient.fax }' />" disabled/>
 											      <span class="input-group-btn">
-											        <button class="btn btn-danger" type="button">
+											        <button class="btn btn-danger" type="button" onclick="removeRecipient(this)">
 											        	<span class="glyphicon glyphicon-remove"></span>
 											        </button>
 											      </span>
 	                                    </div>
+	                                    <%-- JSON-escaped like a copy added on the page, so a quote in a name still parses --%>
 	                                    <input type="hidden" name="copyToRecipients"
-	                                           value='"name":"<e:forHtmlAttribute value='${ recipient.name }' />","fax":"<e:forHtmlAttribute value='${ recipient.fax }' />"'/>
+	                                           value="<e:forHtmlAttribute value='${ recipient.toCopyToValue() }' />"/>
 
 	                                        <%-- to be removed below --%>
 	                                    <input type="hidden" name="faxRecipients"
-	                                           value='"name":"<e:forHtmlAttribute value='${ recipient.name }' />","fax":"<e:forHtmlAttribute value='${ recipient.fax }' />"'/>
+	                                           value="<e:forHtmlAttribute value='${ recipient.toCopyToValue() }' />"/>
 	                                </div>
 	                            </c:forEach>
                             </c:if>
@@ -389,6 +394,36 @@
                                     <label for="commentsTextArea">Comments</label>
                                     <textarea class="form-control" name="comments" id="commentsTextArea"
                                               rows="5"><%= OscarProperties.getInstance().getProperty("DEFAULT_FAX_COVERPAGE_COMMENT", "") %></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="panel panel-default">
+                    <div class="panel-heading">
+                        <h3 class="panel-title">Additional options</h3>
+                    </div>
+                    <div class="panel-body">
+                        <div class="container">
+                            <div class="row">
+                                <div class="col-sm-12">
+                                    <label>Chart options</label>
+                                    <div>
+                                        <label class="radio-inline" for="doNotAddAsNoteOption">
+                                            <input type="radio" name="patientChartOption" id="doNotAddAsNoteOption" value="doNotAddAsNote"
+                                                   onchange="document.getElementById('internalComment_container').style.display = 'none';"/>Do not add to patient chart
+                                        </label>
+                                    </div>
+                                    <div>
+                                        <label class="radio-inline" for="addFullNoteOption">
+                                            <input type="radio" checked="checked" name="patientChartOption" id="addFullNoteOption" value="addFullNote"
+                                                   onchange="document.getElementById('internalComment_container').style.display = 'block';"/>Chart as new note in patient's chart
+                                        </label>
+                                    </div>
+                                    <div id="internalComment_container">
+                                        <textarea class="form-control" name="internalComment" id="internalComment" rows="3"
+                                                  placeholder="Internal comment to include"></textarea>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -448,6 +483,18 @@
                     </c:otherwise>
                 </c:choose>
             </c:forEach>
+            <%-- The fax is queued either way; only its chart note failed --%>
+            <c:if test="${ faxNoteFailed }">
+                <div class="alert alert-warning" role="alert">
+                    The fax was added to the outgoing queue, but its Fax Note couldn't be added to the patient's chart.
+                </div>
+            </c:if>
+            <%-- Some faxes failed, so the Fax Note left them out --%>
+            <c:if test="${ faxNoteListsQueuedOnly }">
+                <div class="alert alert-info" role="alert">
+                    The Fax Note in the patient's chart lists only the faxes added to the outgoing queue.
+                </div>
+            </c:if>
             <input type="button" class="btn btn-danger btn-md pull-right" value="Close" onclick="window.close();"/>
         </c:if>
     </div>

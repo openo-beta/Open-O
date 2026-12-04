@@ -1763,6 +1763,14 @@ function updateCPPNote() {
         }
     }
 
+    // A Fax Note's View: the fax window at the size it sets itself on load (CoverPage.jsp), one window for all reopened faxes
+    function reopenFaxWindow(url) {
+        var faxWindow = window.open(url, "reopenFax", "width=800,height=850");
+        if (faxWindow != null) {
+            faxWindow.focus();
+        }
+    }
+
 //this func fires only if maximize button is clicked
     function fullView(e) {
         var id = clickedNoteElementId(e);
