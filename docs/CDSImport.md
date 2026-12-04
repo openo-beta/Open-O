@@ -130,31 +130,36 @@ java -cp "WEB-INF/classes:WEB-INF/lib/*:/etc/oscar" \
 
 ## Output
 
-On success, the CLI prints:
+On success, the CLI prints the input path and the log paths:
 
 ```
-Initializing Spring context...
-Starting import from: /data/exports/avaros_export
-provider=999  program=0  timeshift=0  matchProviders=true
-Import log written to: /var/lib/OscarDocument/ImportEvent-2024-02-03.10.15.00.log
-Done.
+Importing /data/exports/avaros_export
+... INFO  ... Importing (provider=999 program=12 timeshift=30 matchProviders=true)
+... INFO  ... Import log written to: /var/lib/OscarDocument/CDS5_Import_Event_2024-02-03.10.15.00.log
+... INFO  ... Done. 4 warning(s) written to: /var/lib/OscarDocument/CDS5_Import_Event_2024-02-03.10.15.00.warnings.log
 ```
 
-Any import warnings (non-fatal issues like unmatched providers or missing fields) are printed before the log path:
+Import warnings (non-fatal issues like unmatched providers or missing fields) name patients, so they are not printed. They are written to `<import log name>.warnings.log` beside the import log, readable only by the user who ran the import.
 
-```
-=== WARNINGS ===
-Provider 'Dr. Smith' not found, skipping match
-Missing birth date for patient Jones_Mary
-```
+The import log is a text file (`CDS5_Import_Event_<date>.log`) written to `BASE_DOCUMENT_DIR` from `oscar.properties`. It contains one row per patient with counts of what was imported (demographics, medications, labs, notes, etc.).
 
-The import log is a text file (`ImportEvent-<date>.log`) written to `BASE_DOCUMENT_DIR` from `oscar.properties`. It contains one row per patient with counts of what was imported (demographics, medications, labs, notes, etc.).
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Import completed (warnings may still have been recorded) |
+| 1 | Bad or missing arguments, or the input path cannot be read |
+| 2 | Configuration problem (`oscar.properties` not found, application context failed to start) |
+| 3 | Provider unknown, inactive, or without write privilege on `_demographic` |
+| 4 | The import itself failed |
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---------|--------------|
 | `NoSuchBeanDefinitionException` at startup | A required bean is missing from `applicationContext.xml` — check that the full WAR classpath is included |
-| `Error: provider not found: 999` | The provider number doesn't exist in the database |
+| `Provider not found: 999` (exit 3) | The provider number doesn't exist in the database |
+| `Provider 999 is not active` or `does not have write privilege on _demographic` (exit 3) | The provider must be active and allowed to add patient records |
+| `oscar.properties not found on classpath ... Refusing to run` (exit 2) | Add the directory with `oscar.properties` to `-cp`, or pass `-Doscar_override_properties` |
 | `DOCUMENT_DIR` not writable | Check `oscar.properties` — the path in `DOCUMENT_DIR` must exist and be writable by the process user |
 | Spring fails to connect to DB | Verify DB is running; ensure `oscar.properties` is either on the classpath or supplied via `-Doscar_override_properties`. The CLI prints `Loaded file:…oscar.properties` on startup if it found one. |
