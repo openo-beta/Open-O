@@ -440,8 +440,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 importContacts(loggedInInfo, validXmlFile.toString(), warnings, request, timeshiftInDays, students, courseId);
             }
         } catch (Exception e) {
-            // the path can hold a patient's name, so only the error is logged
-            logger.error("Error processing the import input", e);
+            // the error message can hold the path, and the path a patient's name, so only the error type is logged
+            logger.error("Error processing the import input: " + e.getClass().getSimpleName());
             // the person importing must see that the import stopped before the end
             warnings.add("Error! The import stopped before all files were processed: " + e.getMessage());
         } finally {

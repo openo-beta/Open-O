@@ -160,8 +160,8 @@ public class ImportDemographicDataCli {
             result = action.importFromPath(
                     loggedInInfo, inputPath, providerNo, programId, matchProviderNames, timeshiftInDays);
         } catch (Exception e) {
-            // the path can hold a patient's name, so only the error is logged
-            logger.error("Input path cannot be resolved", e);
+            // the error message can hold the path, and the path a patient's name, so only the error type is logged
+            logger.error("Input path cannot be resolved: " + e.getClass().getSimpleName());
         } finally {
             if (result != null) {
                 if (!result.warnings.isEmpty()) {
