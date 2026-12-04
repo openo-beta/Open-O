@@ -877,10 +877,15 @@
 
                 jQuery.ajax({
                     type: "GET",
-                    url: '<%=request.getContextPath() %>/ws/rs/patientDetailStatusService/validateHC?hin=' + hin + '&ver=' + ver,
+                    url: '<%=request.getContextPath() %>/ws/rs/patientDetailStatusService/validateHC?hin=' + encodeURIComponent(hin) + '&ver=' + encodeURIComponent(ver),
                     dataType: 'json',
                     contentType: 'application/json',
                     success: function (data) {
+                        // An empty (204) response is still a "success" to jQuery; don't fail silently
+                        if (!data || !data.responseDescription) {
+                            alert('Unable to validate the health card. Please try again or contact your administrator.');
+                            return;
+                        }
                         alert(data.responseDescription);
                     },
                     error: function (data) {

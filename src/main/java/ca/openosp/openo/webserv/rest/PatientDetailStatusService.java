@@ -123,6 +123,10 @@ public class PatientDetailStatusService extends AbstractServiceImpl {
                 result = validator.validate(healthCardNo, versionCode);
             } catch (Exception ex) {
                 logger.error("Error doing HCValidation", ex);
+                // Return a result rather than null: a null body becomes an empty 204 response,
+                // which the Master Record page treats as success and silently ignores.
+                result = new HCValidationResult();
+                result.setResponseDescription("Unable to validate the health card. Please try again or contact your administrator.");
             }
         }
 
