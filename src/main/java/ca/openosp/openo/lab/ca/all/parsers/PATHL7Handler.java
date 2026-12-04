@@ -981,6 +981,26 @@ public class PATHL7Handler implements MessageHandler {
         return false;
     }
 
+    /**
+     * Tells whether this lab carries a file (PDF, image, RTF) instead of result values.
+     * True when every OBX segment has the ED (encapsulated data) value type.
+     *
+     * @return boolean true when the lab has at least one OBX and all OBX are ED, false otherwise
+     */
+    @Override
+    public boolean isEmbeddedContent() {
+        boolean hasObx = false;
+        for (int x = 0; x < getOBRCount(); x++) {
+            for (int y = 0; y < getOBXCount(x); y++) {
+                if (!"ED".equals(getOBXValueType(x, y))) {
+                    return false;
+                }
+                hasObx = true;
+            }
+        }
+        return hasObx;
+    }
+
 
     public String getXML() {
 

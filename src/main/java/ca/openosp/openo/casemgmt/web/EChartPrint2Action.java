@@ -90,7 +90,6 @@ public class EChartPrint2Action extends ActionSupport {
         printer.printDocHeaderFooter();
 
         printer.printMasterRecord();
-        printer.setNewPage(true);
         printer.printAppointmentHistory();
         printer.setNewPage(true);
 
@@ -107,7 +106,7 @@ public class EChartPrint2Action extends ActionSupport {
         if (allergies.size() > 0) {
             printer.printAllergies(allergies);
         }
-        printer.printRx(String.valueOf(demographic.getDemographicNo()));
+        printer.printRx(loggedInInfo, String.valueOf(demographic.getDemographicNo()));
 
         printer.printPreventions();
         printer.printTicklers(loggedInInfo);
@@ -121,8 +120,10 @@ public class EChartPrint2Action extends ActionSupport {
 
         List<CaseManagementNote> notes = this.caseManagementNoteDao.getMostRecentNotes(demographic.getDemographicNo());
         notes = filterOutCpp(notes);
-        if (notes.size() > 0)
+        if (notes.size() > 0) {
+            printer.addSectionHeading("Encounter Notes");
             printer.printNotes(notes, true);
+        }
 
         printer.finish();
 

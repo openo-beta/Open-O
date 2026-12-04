@@ -25,24 +25,40 @@
 package ca.openosp.openo.demographic.pageUtil;
 
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
@@ -64,10 +80,13 @@ import org.apache.commons.lang3.time.DateUtils;
 import org.apache.logging.log4j.Logger;
 import org.apache.xmlbeans.XmlOptions;
 import ca.openosp.openo.PMmodule.dao.ProviderDao;
+import ca.openosp.openo.casemgmt.dao.CaseManagementNoteDAO;
+import com.itextpdf.text.DocumentException;
 import ca.openosp.openo.casemgmt.model.CaseManagementIssue;
 import ca.openosp.openo.casemgmt.model.CaseManagementNote;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteExt;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteLink;
+import ca.openosp.openo.casemgmt.print.OscarChartPrinter;
 import ca.openosp.openo.casemgmt.service.CaseManagementManager;
 import ca.openosp.openo.commn.dao.AbstractCodeSystemDao;
 import ca.openosp.openo.commn.dao.ContactDao;
@@ -111,7 +130,17 @@ import ca.openosp.openo.hospitalReportManager.model.HRMDocument;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentComment;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToDemographic;
 import ca.openosp.openo.hospitalReportManager.model.HRMDocumentToProvider;
+import ca.openosp.openo.encounter.data.EctFormData;
+import ca.openosp.openo.consultations.ConsultationRequestSearchFilter;
+import ca.openosp.openo.managers.AllergyManager;
+import ca.openosp.openo.managers.ConsultationManager;
+import ca.openosp.openo.managers.LabManager;
+import ca.openosp.openo.managers.DemographicManager;
+import ca.openosp.openo.managers.EformDataManager;
+import ca.openosp.openo.managers.FormsManager;
+import ca.openosp.openo.managers.ProviderManager2;
 import ca.openosp.openo.managers.SecurityInfoManager;
+import ca.openosp.openo.webserv.rest.to.model.ConsultationRequestSearchResult;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.utility.PathValidationUtils;
@@ -162,6 +191,7 @@ import ca.openosp.openo.demographic.data.DemographicData;
 import ca.openosp.openo.demographic.data.DemographicRelationship;
 import ca.openosp.openo.encounter.oscarMeasurements.data.ImportExportMeasurements;
 import ca.openosp.openo.encounter.oscarMeasurements.data.Measurements;
+import ca.openosp.openo.lab.ca.all.pageUtil.LabPDFCreator;
 import ca.openosp.openo.lab.ca.all.parsers.Factory;
 import ca.openosp.openo.lab.ca.all.parsers.MessageHandler;
 import ca.openosp.openo.lab.ca.all.upload.ProviderLabRouting;
@@ -196,6 +226,16 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final HRMDocumentDao hrmDocDao = (HRMDocumentDao) SpringUtils.getBean(HRMDocumentDao.class);
     private static final HRMDocumentCommentDao hrmDocCommentDao = (HRMDocumentCommentDao) SpringUtils.getBean(HRMDocumentCommentDao.class);
     private static final CaseManagementManager cmm = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
+    static final EformDataManager eformManager = SpringUtils.getBean(EformDataManager.class);
+    static final ProviderManager2 providerManager = SpringUtils.getBean(ProviderManager2.class);
+    static final FormsManager formsManager = SpringUtils.getBean(FormsManager.class);
+    static final ConsultationManager consultationManager = SpringUtils.getBean(ConsultationManager.class);
+    static final AllergyManager allergyManager = SpringUtils.getBean(AllergyManager.class);
+    static final DemographicManager demographicManager = SpringUtils.getBean(DemographicManager.class);
+    static final CaseManagementNoteDAO caseManagementNoteDao = SpringUtils.getBean(CaseManagementNoteDAO.class);
+    static final LabManager labManager = SpringUtils.getBean(LabManager.class);
+
+    static String[] cppIssues = {"MedHistory", "OMeds", "SocHistory", "FamHistory", "Reminders", "Concerns", "RiskFactors"};
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -214,14 +254,25 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final String PROBLEMLIST = "Problem";
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
+    private static final long MAX_EMBEDDED_REPORT_BYTES = 10L * 1024 * 1024;
+    // the CDS schema email type, at most 50 characters; the schema pattern is written here without nested repeats so a long non-match stays fast
+    private static final Pattern CDS_EMAIL_PATTERN = Pattern.compile("[.a-zA-Z0-9_-]+@[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)+");
+    private static final int CDS_EMAIL_MAX_LENGTH = 50;
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
     public static final int CMS4 = 0;
     public static final int E2E = 1;
+    public static final int PDF = 2;
 
     private SecurityInfoManager securityInfoManager = SpringUtils.getBean(SecurityInfoManager.class);
 
     Integer exportNo = 0;
     ArrayList<String> exportError = null;
+    // separate report files of the patient being exported, moved to the zip list once the patient XML is named
+    final ArrayList<File> patientSeparateFiles = new ArrayList<File>();
+
+    // new map for caching redundant provider db calls
+    private final Map<String, Provider> providerCache = new HashMap<>();
     HashMap<String, Integer> entries = new HashMap<String, Integer>();
     OscarProperties oscarProperties = OscarProperties.getInstance();
 
@@ -304,6 +355,68 @@ public class DemographicExportAction42Action extends ActionSupport {
         }
 
         switch (template) {
+
+            /*
+             * New PDF output method.
+             * Code written under deadline pressure. Please help clean.
+             */
+            case PDF:
+                exportError = new ArrayList<String>();
+                if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
+                    logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
+                } else {
+                    for (String demoNo : list) {
+                        if (StringUtils.empty(demoNo)) {
+                            exportError.add("Error! No Demographic Number");
+                            continue;
+                        }
+                        Demographic demographic;
+                        try {
+                            demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
+                        } catch (PatientDirectiveException e) {
+                            exportError.add("Unable to export patient " + demoNo + " due to Patient Directive");
+                            continue;
+                        }
+                        if (demographic == null) {
+                            exportError.add("Error! No Demographic found for " + demoNo);
+                            continue;
+                        }
+
+                        // patient folder
+                        // create patient folder lastname_firstname_hin_dob_demographicNo
+                        String patientFolderName = demographic.getLastName() + "_" +
+                                demographic.getFirstName() + "_" +
+                                demographic.getHin() + "_" +
+                                demographic.getFormattedDob() + "_" +
+                                demographic.getDemographicNo();
+                        // characters not allowed in Windows or Linux file names become "-"
+                        patientFolderName = patientFolderName.replaceAll("[/\\\\:*?\"<>|]", "-");
+                        Path patientFolderPath;
+                        try {
+                            patientFolderPath = PathValidationUtils.validatePath(patientFolderName, new File(tmpDir)).toPath();
+                        } catch (SecurityException e) {
+                            exportError.add("Error! No valid folder name for Patient " + demoNo);
+                            continue;
+                        }
+                        try {
+                            Files.createDirectories(patientFolderPath);
+                        } catch (IOException e) {
+                            // the folder path holds the patient's name and health number, so only the patient number and the error type are logged
+                            logger.error("Failed to create the PDF export folder for patient " + demoNo + ": " + e.getClass().getSimpleName());
+                            exportError.add("Error! Could not create the export folder for Patient " + demoNo);
+                            continue;
+                        }
+
+                        echartToPDF(loggedInInfo, demographic, patientFolderPath);
+                        eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo));
+                        consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo));
+                        formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo));
+                        copyPDFDocuments(loggedInInfo, demographic, patientFolderPath);
+                        labsToPDF(loggedInInfo, demographic, patientFolderPath);
+                    }
+                }
+                break;
+
             case CMS4:
                 if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
                     logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
@@ -320,8 +433,12 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                     ArrayList<File> files = new ArrayList<File>();
                     ArrayList<String> dirs = new ArrayList<String>();
+                    // reports too large to embed, zipped into the same folder as their patient XML
+                    ArrayList<File> separateFiles = new ArrayList<File>();
+                    ArrayList<String> separateDirs = new ArrayList<String>();
                     exportError = new ArrayList<String>();
                     for (String demoNo : list) {
+                        patientSeparateFiles.clear();
                         if (StringUtils.empty(demoNo)) {
                             exportError.add("Error! No Demographic Number");
                             continue;
@@ -580,7 +697,16 @@ public class DemographicExportAction42Action extends ActionSupport {
 
                         //patient notes
                         String demoNotes = d.getDemographicNotes(demoNo);
-                        if (StringUtils.filled(demoNotes)) demo.setNoteAboutPatient(demoNotes);
+                        String demoAlertNote = d.getDemographicAlerts(demoNo);
+
+                        if (StringUtils.filled(demoNotes)) {
+                            demo.setNoteAboutPatient(demoNotes);
+                        }
+
+                        if (StringUtils.filled(demoAlertNote)) {
+                            String existing = StringUtils.filled(demo.getNoteAboutPatient()) ? "\n" + demo.getNoteAboutPatient() : "";
+                            demo.setNoteAboutPatient("[alert]: " + demoAlertNote + existing);
+                        }
 
                         String dob = StringUtils.noNull(DemographicData.getDob(demographic, "-"));
                         demo.setDateOfBirth(Util.calDate(dob));
@@ -593,17 +719,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                         String chartNo = demographic.getChartNo();
                         if (StringUtils.filled(chartNo)) demo.setChartNumber(chartNo);
 
-                        String email = demographic.getEmail();
-                        String remainingEmails = "";
-                        if (StringUtils.filled(email)) {
-                            String[] emails = email.split("[,;\\s]+");
-                            if (emails.length > 0) {
-                                demo.setEmail(emails[0].trim());
-                                if (emails.length > 1) {
-                                    remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-                                }
-                            }
-                        }
+                        String remainingEmails = exportEmail(demographic.getEmail(), demo::setEmail, "Patient " + demoNo);
 
                         String existingNote = StringUtils.filled(demo.getNoteAboutPatient()) ? demo.getNoteAboutPatient() + "\n" : "";
                         if (StringUtils.filled(remainingEmails)) {
@@ -751,8 +867,14 @@ public class DemographicExportAction42Action extends ActionSupport {
                                 }
 
 
-                                if (StringUtils.filled(pi.getEmail()) && pi.getEmail().contains("@"))
-                                    preferredPharmacy.setEmailAddress(pi.getEmail());
+                                if (StringUtils.filled(pi.getEmail()) && pi.getEmail().contains("@")) {
+                                    String pharmacyEmail = toCdsEmail(pi.getEmail());
+                                    if (pharmacyEmail != null) {
+                                        preferredPharmacy.setEmailAddress(pharmacyEmail);
+                                    } else {
+                                        exportError.add("Warning! Preferred pharmacy email of Patient " + demoNo + " is not a valid email address, not exported");
+                                    }
+                                }
                                 preferredPharmacy.setName(pi.getName());
 
                             }
@@ -803,7 +925,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                             }
                             if (!systemIssue && cmm.getLinkByNote(cmn.getId()).isEmpty()) { //this is not an annotation
                                 encounter = cmn.getNote();
-                                if (encounter.startsWith("imported.cms4.2011.06"))
+                                if (encounter.startsWith("imported.cms4.2011.06") || encounter.startsWith("imported.cms5.2017.06"))
                                     continue; //this is a "header", cms4 only
                             }
 
@@ -1512,10 +1634,10 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     exportError.add("Error! No matching type for Immunization " + prevMap.get("type") + " for Patient " + demoNo + " (" + (cnt) + ")");
                                 }
 
-                                if (StringUtils.filled((String) extraData.get("name")))
+                                if (StringUtils.filled((String) extraData.get("name"))) {
                                     immu.setImmunizationName((String) extraData.get("name"));
-                                else {
-                                    exportError.add("Error! No Name for Immunization " + prevType + " for Patient " + demoNo + " (" + (cnt) + ")");
+                                } else {
+                                    exportError.add("Warning! Name for immunization not defined " + prevType + " for Patient " + demoNo + " (" + (cnt) + ")");
                                     if (StringUtils.filled(prevType)) {
                                         immu.setImmunizationName(prevType);
                                         imSummary = Util.addSummary("Immunization Name", prevType);
@@ -1868,6 +1990,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                                 MessageHandler h = Factory.getHandler(hl7TextMessage.getType(), hl7Body);
                                 if (h == null) continue;
 
+                                // a lab that only carries files (PDF) goes to Reports, its OBX values are not lab results
+                                boolean embeddedContent = h.isEmbeddedContent();
                                 String testNameReportedByLab = null;
                                 String comments = null;
                                 for (int i = 0; i < h.getOBRCount(); i++) {
@@ -1879,7 +2003,12 @@ public class DemographicExportAction42Action extends ActionSupport {
                                             comments = Util.addLine(comments, h.getOBXComment(i, j, k));
                                         }
 
-                                        if (StringUtils.filled(result) || StringUtils.filled(comments)) {
+                                        // an ED observation is a file even when the lab also has normal results
+                                        if (embeddedContent || "ED".equals(h.getOBXValueType(i, j))) {
+                                            if (StringUtils.filled(result)) {
+                                                exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j, demoNo, hl7TxtInfo.getLabNumber(), tmpDir);
+                                            }
+                                        } else if (StringUtils.filled(result) || StringUtils.filled(comments)) {
                                            exportLabResult(patientRec, hl7TextMessage, hl7TxtInfo, h, testNameReportedByLab, result, comments, demoNo, i, j);
                                         }
                                     }
@@ -2009,97 +2138,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                         if (exReportsReceived) {
                             // REPORTS RECEIVED
                             ArrayList<EDoc> edoc_list = EDocUtil.listDemoDocs(loggedInInfo, demoNo);
-                            String annotation = null;
                             for (int j = 0; j < edoc_list.size(); j++) {
-                                EDoc edoc = edoc_list.get(j);
-
-                                File f = new File(edoc.getFilePath());
-                                if (!f.exists()) {
-                                    exportError.add("Error! Document \"" + f.getName() + "\" does not exist!");
-                                } else if (f.length() > Runtime.getRuntime().freeMemory()) {
-                                    exportError.add("Error! Document \"" + f.getName() + "\" too big to be exported. Not enough memory!");
-                                } else {
-                                    Reports rpr = patientRec.addNewReports();
-                                    if (edoc.getType() != null) {
-                                        cdsDt.ReportMedia.Enum mediaEnum = cdsDt.ReportMedia.Enum.forString(formatHrmEnum(edoc.getType()));
-                                        if (mediaEnum != null) {
-                                            rpr.setMedia(mediaEnum);
-                                        }
-                                    }
-                                    rpr.setFormat(cdsDt.ReportFormat.TEXT);
-
-                                    cdsDt.ReportContent rpc = rpr.addNewContent();
-                                    InputStream in = new FileInputStream(f);
-                                    byte[] b = new byte[(int) f.length()];
-
-                                    int offset = 0, numRead = 0;
-                                    while ((numRead = in.read(b, offset, b.length - offset)) >= 0
-                                            && offset < b.length) offset += numRead;
-
-                                    if (offset < b.length)
-                                        throw new IOException("Could not completely read file " + f.getName());
-                                    in.close();
-                                    if (edoc.getContentType() != null && edoc.getContentType().startsWith("text")) {
-                                        String str = new String(b);
-                                        rpc.setTextContent(str);
-                                        rpr.setFormat(cdsDt.ReportFormat.TEXT);
-                                        addOneEntry(REPORTTEXT);
-                                    } else {
-                                        rpc.setMedia(b);
-                                        rpr.setFormat(cdsDt.ReportFormat.BINARY);
-                                        addOneEntry(REPORTBINARY);
-                                    }
-
-                                    String contentType = Util.mimeToExt(edoc.getContentType());
-                                    if (StringUtils.empty(contentType)) contentType = cutExt(edoc.getFileName());
-                                    if (StringUtils.empty(contentType))
-                                        exportError.add("Error! No File Extension&Version info for Document \"" + edoc.getFileName() + "\"");
-                                    rpr.setFileExtensionAndVersion(contentType);
-
-                                    String docClass = edoc.getDocClass();
-                                    if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
-                                        rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
-                                    } else {
-                                        exportError.add("Error! No Class Type for Document \"" + edoc.getFileName() + "\"");
-                                        rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
-                                    }
-                                    String docSubClass = edoc.getDocSubClass();
-                                    if (StringUtils.filled(docSubClass)) {
-                                        rpr.setSubClass(docSubClass);
-                                    }
-                                    String obsDateStr = edoc.getObservationDate(); // TODO Should this actually be "edoc.getContentDateTime()"
-                                    Date observationDate = UtilDateUtilities.StringToDate(obsDateStr, "yyyy/MM/dd");
-                                    if (observationDate != null) {
-                                        rpr.addNewEventDateTime().setFullDateTime(Util.calDateTZD(observationDate));
-                                    } else {
-                                        exportError.add("Not exporting invalid Event Date (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
-                                    }
-                                    String dateTimeStamp = edoc.getDateTimeStamp();
-                                    if (UtilDateUtilities.StringToDate(dateTimeStamp, "yyyy-MM-dd HH:mm:ss") != null) {
-                                        rpr.addNewReceivedDateTime().setFullDateTime(Util.calDate(dateTimeStamp));
-                                    } else {
-                                        exportError.add("Not exporting invalid Received DateTime (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
-                                    }
-                                    Date reviewDateTime = edoc.getReviewDateTimeDate();
-                                    if (reviewDateTime != null) {
-                                        ReportReviewed reportReviewed = rpr.addNewReportReviewed();
-                                        reportReviewed.addNewDateTimeReportReviewed().setFullDate(Util.calDate(reviewDateTime));
-                                        Util.writeNameSimple(reportReviewed.addNewName(), edoc.getReviewerName());
-                                        String ohipNo = StringUtils.noNull(edoc.getReviewerOhip());
-                                        if (ohipNo.length() <= 6) reportReviewed.setReviewingOHIPPhysicianId(ohipNo);
-                                    }
-
-                                    if (StringUtils.filled(edoc.getSource())) {
-                                        Util.writeNameSimple(rpr.addNewSourceAuthorPhysician().addNewAuthorName(), edoc.getSource());
-                                    }
-                                    if (StringUtils.filled(edoc.getSourceFacility()))
-                                        rpr.setSourceFacility(edoc.getSourceFacility());
-
-                                    if (edoc.getDocId() == null) continue;
-
-                                    annotation = getNonDumpNote(CaseManagementNoteLink.DOCUMENT, Long.valueOf(edoc.getDocId()), null);
-                                    if (StringUtils.filled(annotation)) rpr.setNotes(annotation);
-                                }
+                                exportDocumentReport(patientRec, edoc_list.get(j), demoNo, j, tmpDir);
                             }
 
                             //HRM reports
@@ -2158,14 +2198,12 @@ public class DemographicExportAction42Action extends ActionSupport {
                                         }
 
                                         if (reportContent != null) {
-                                            if (reportContent != null) {
-                                                if (reportContent.get("textcontent") != null) {
-                                                    cdsDt.ReportContent content = rpr.addNewContent();
-                                                    content.setTextContent((String) reportContent.get("textcontent"));
-                                                } else if (reportContent.get("media") != null) {
-                                                    cdsDt.ReportContent content = rpr.addNewContent();
-                                                    content.setMedia((byte[]) reportContent.get("media"));
-                                                }
+                                            if (reportContent.get("textcontent") != null) {
+                                                cdsDt.ReportContent content = rpr.addNewContent();
+                                                content.setTextContent((String) reportContent.get("textcontent"));
+                                            } else if (reportContent.get("media") != null) {
+                                                cdsDt.ReportContent content = rpr.addNewContent();
+                                                content.setMedia((byte[]) reportContent.get("media"));
                                             }
                                         }
 
@@ -2255,7 +2293,8 @@ public class DemographicExportAction42Action extends ActionSupport {
                                         for (HRMDocumentToProvider hrmDocumentToProvider : hrmDocumentToProviderDao.findByHrmDocumentId(Integer.parseInt(hrmDocumentId))) {
                                             if (hrmDocumentToProvider.getSignedOff() != null && hrmDocumentToProvider.getSignedOff() == 1) {
                                                 ReportReviewed reviewed = rpr.addNewReportReviewed();
-                                                Provider provider = providerDao.getProvider(hrmDocumentToProvider.getProviderNo());
+                                                providerCache.computeIfAbsent(hrmDocumentToProvider.getProviderNo(), id -> providerManager.getProvider(loggedInInfo, id));
+                                                Provider provider = providerCache.get(hrmDocumentToProvider.getProviderNo());
                                                 PersonNameSimple pns = reviewed.addNewName();
                                                 pns.setLastName(provider.getLastName());
                                                 pns.setFirstName(provider.getFirstName());
@@ -2315,6 +2354,15 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     }
                                 }
                             }
+
+                            //eForms
+                            exportEformReports(patientRec, loggedInInfo, demoNo, tmpDir);
+
+                            //consultation requests
+                            exportConsultationReports(patientRec, loggedInInfo, demoNo, tmpDir);
+
+                            //patient forms such as AR and WCB
+                            exportPatientFormReports(patientRec, loggedInInfo, demoNo, tmpDir);
                         }
 
                         if (exCareElements) {
@@ -2332,7 +2380,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                                     height.setHeight(meas.getDataField());
                                     height.setHeightUnit(cdsDt.Height.HeightUnit.CM);
                                     addOneEntry(CAREELEMENTS);
-                                } else if (meas.getType().equals("WT") && meas.getMeasuringInstruction().equalsIgnoreCase("in kg")) { //Weight in kg
+                                } else if (meas.getType().equals("WT") && StringUtils.noNull(meas.getMeasuringInstruction()).toLowerCase().startsWith("in kg")) { //Weight in kg
                                     cdsDt.Weight weight = careElm.addNewWeight();
                                     weight.setDate(Util.calDate(meas.getDateObserved()));
                                     if (meas.getDateObserved() == null) {
@@ -2519,7 +2567,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                         //export file to temp directory
                         try {
                             File directory = new File(tmpDir);
-                            if (!directory.exists()) {
+                            if (!directory.exists() || !directory.isDirectory()) {
                                 //this would never happen
                                 throw new Exception("Temporary Export Directory does not exist!");
                             }
@@ -2529,18 +2577,24 @@ public class DemographicExportAction42Action extends ActionSupport {
                             expFile += "_" + demoNo;
                             expFile += "_" + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
                             files.add(PathValidationUtils.validatePath(expFile + ".xml", directory));
-                            dirs.add(getProviderName(demographic.getProviderNo()));
+                            dirs.add(getProviderName(loggedInInfo, demographic.getProviderNo()));
+                            for (File separateFile : patientSeparateFiles) {
+                                separateFiles.add(separateFile);
+                                separateDirs.add(dirs.get(dirs.size() - 1));
+                            }
                         } catch (Exception e) {
                             logger.error("Error", e);
                         }
-                        try {
-                            FileWriter fw = new FileWriter(files.get(files.size() - 1));
+                        try (FileWriter fw = new FileWriter(files.get(files.size() - 1))) {
+                            logger.info("Saving export document for demographic " + demoNo);
                             omdCdsDoc.save(fw, options);
                             fw.flush();
-                            fw.close();
 
                             //omdCdsDoc.save(files.get(files.size()-1), options);
 
+                        } catch (OutOfMemoryError oome) {
+                            logger.error("Out of memory while saving export for demographic " + demoNo + ". Document may be too large.", oome);
+                            throw new Exception("Export file is too large to process. Please contact support or try exporting with fewer records.");
                         } catch (IOException ex) {
                             logger.error("Error", ex);
                             throw new Exception("Cannot write .xml file(s) to export directory.\n Please check directory permissions.");
@@ -2570,15 +2624,15 @@ public class DemographicExportAction42Action extends ActionSupport {
                     dirs.add("");
                     files.add(makeExportLog(files.get(0).getParentFile()));
                     dirs.add("");
+                    files.addAll(separateFiles);
+                    dirs.addAll(separateDirs);
 
                     //zip all export files
                     String zipName = files.get(0).getName().replace(".xml", ".zip");
                     if (setName != null && !setName.isEmpty() && !setName.equals("-1"))
                         zipName = "export_" + setName.replace(" ", "") + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
                     if (providerNoMRP != null && !providerNoMRP.isEmpty() && !providerNoMRP.equals("-1")) {
-                        ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
-                        Provider p = providerDao.getProvider(providerNoMRP);
-                        String name = p.getFirstName() + "_" + p.getLastName() + "_" + p.getOhipNo();
+                        String name = getProviderName(loggedInInfo, providerNoMRP);
                         zipName = "export_" + name + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
                     }
 //
@@ -2780,7 +2834,10 @@ public class DemographicExportAction42Action extends ActionSupport {
             }
         }
         for (Map.Entry<String, Integer> entry : fileCount.entrySet()) {
-            out.write("	" + entry.getKey().split("_")[0] + " " + entry.getKey().split("_")[1] + ": " + entry.getValue());
+            // the key is First_Last_OHIP, or empty for a patient without an MRP
+            String[] name = entry.getKey().split("_");
+            String doctor = name.length > 1 ? name[0] + " " + name[1] : "No MRP";
+            out.write("	" + doctor + ": " + entry.getValue());
             out.newLine();
         }
         out.write("Number of errors				   : ");
@@ -3175,16 +3232,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 exportError.add("Error! No Last Name for contact (" + index + ") for Patient " + demoNo);
             }
 
-            String email = relDemo.getEmail();
-			if (StringUtils.filled(email)) {
-				String[] emails = email.split("[,;\\s]+");
-				if (emails.length > 0) {
-					contact.setEmailAddress(emails[0].trim());
-					if (emails.length > 1) {
-						remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-					}
-				}
-			}
+            remainingEmails = exportEmail(relDemo.getEmail(), contact::setEmailAddress, "contact (" + (index + 1) + ") of Patient " + demoNo);
 
             boolean phoneExtTooLong = false;
             if (phoneNoValid(relDemo.getPhone())) {
@@ -3218,16 +3266,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                     exportError.add("Error! No Last Name for contact (" + index + ") for Patient " + demoNo);
                 }
 
-                String email = c.getEmail();
-				if (StringUtils.filled(email)) {
-					String[] emails = email.split("[,;\\s]+");
-					if (emails.length > 0) {
-						contact.setEmailAddress(emails[0].trim());
-						if (emails.length > 1) {
-							remainingEmails = String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
-						}
-					}
-				}
+                remainingEmails = exportEmail(c.getEmail(), contact::setEmailAddress, "contact (" + (index + 1) + ") of Patient " + demoNo);
 
                 boolean phoneExtTooLong = false;
                 if (phoneNoValid(c.getPhone())) {
@@ -3362,6 +3401,850 @@ public class DemographicExportAction42Action extends ActionSupport {
 		exportLabResult(labMeaValues, labResults, demoNo);
 	}
 
+    /**
+     * Writes one document of the patient as a CDS Report. A document too large to embed is copied next to
+     * the patient XML and named in FilePath. A document that cannot be read or fails while its Report is
+     * built is left out with an error in the export log, and the rest of the export goes on.
+     *
+     * @param patientRec PatientRecord the patient record the Report is added to
+     * @param edoc EDoc the document
+     * @param demoNo String the patient number, used to name a separate file
+     * @param j int the position of the document in the patient's list, used in log messages
+     * @param tmpDir String the export folder
+     */
+    void exportDocumentReport(PatientRecord patientRec, EDoc edoc, String demoNo, int j, String tmpDir) {
+        File f = new File(edoc.getFilePath());
+        if (!f.exists()) {
+            exportError.add("Error! Document \"" + f.getName() + "\" does not exist!");
+        } else {
+            String contentType = Util.mimeToExt(edoc.getContentType());
+            if (StringUtils.empty(contentType)) {
+                contentType = cutExt(edoc.getFileName());
+            }
+            if (StringUtils.empty(contentType)) {
+                contentType = "txt";
+                exportError.add("Warning! No File Extension or Version info for Document \"" + edoc.getFileName() + "\" Defaulting to \"txt\"");
+            }
+
+            // a document too large to embed is copied next to the patient XML instead
+            File separateFile = null;
+            byte[] b = null;
+            try {
+                if (isTooLargeToEmbed(f.length())) {
+                    String docName = edoc.getDocId() != null ? edoc.getDocId() : String.valueOf(j + 1);
+                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_doc_" + docName + (contentType.startsWith(".") ? "" : ".") + contentType, f, null);
+                } else {
+                    b = Files.readAllBytes(f.toPath());
+                }
+            } catch (IOException e) {
+                logger.error("Could not read document " + edoc.getDocId() + " for export", e);
+                exportError.add("Error! Document \"" + f.getName() + "\" could not be read, not exported");
+                return;
+            }
+
+            // one document that fails is left out with an error, the rest of the export goes on
+            int reportIndex = patientRec.sizeOfReportsArray();
+            // counted in the export log only once the report is complete
+            String reportCategory;
+            try {
+                Reports rpr = patientRec.addNewReports();
+                if (edoc.getType() != null) {
+                    cdsDt.ReportMedia.Enum mediaEnum = cdsDt.ReportMedia.Enum.forString(formatHrmEnum(edoc.getType()));
+                    if (mediaEnum != null) {
+                        rpr.setMedia(mediaEnum);
+                    }
+                }
+                if (separateFile != null) {
+                    rpr.setFilePath(separateFile.getName());
+                    rpr.setFormat(cdsDt.ReportFormat.BINARY);
+                    reportCategory = REPORTBINARY;
+                } else if (edoc.getContentType() != null && edoc.getContentType().startsWith("text")) {
+                    rpr.addNewContent().setTextContent(new String(b));
+                    rpr.setFormat(cdsDt.ReportFormat.TEXT);
+                    reportCategory = REPORTTEXT;
+                } else {
+                    rpr.addNewContent().setMedia(b);
+                    rpr.setFormat(cdsDt.ReportFormat.BINARY);
+                    reportCategory = REPORTBINARY;
+                }
+
+                rpr.setFileExtensionAndVersion(contentType);
+
+                String docClass = edoc.getDocClass();
+                if (cdsDt.ReportClass.Enum.forString(docClass) != null) {
+                    rpr.setClass1(cdsDt.ReportClass.Enum.forString(docClass));
+                } else {
+//                    exportError.add("Warning! No Known Class Type for Document \"" + edoc.getFileName() + "\"");
+                    rpr.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+                }
+                String docSubClass = edoc.getDocSubClass();
+                if (StringUtils.filled(docSubClass)) {
+                    rpr.setSubClass(docSubClass);
+                }
+                String obsDateStr = edoc.getObservationDate(); // TODO Should this actually be "edoc.getContentDateTime()"
+                Date observationDate = UtilDateUtilities.StringToDate(obsDateStr, "yyyy/MM/dd");
+                if (observationDate != null) {
+                    rpr.addNewEventDateTime().setFullDateTime(Util.calDateTZD(observationDate));
+                } else {
+                    exportError.add("Not exporting invalid Event Date (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
+                }
+                String dateTimeStamp = edoc.getDateTimeStamp();
+                if (UtilDateUtilities.StringToDate(dateTimeStamp, "yyyy-MM-dd HH:mm:ss") != null) {
+                    rpr.addNewReceivedDateTime().setFullDateTime(Util.calDate(dateTimeStamp));
+                } else {
+                    exportError.add("Not exporting invalid Received DateTime (Reports) for Patient " + demoNo + " (" + (j + 1) + ")");
+                }
+                Date reviewDateTime = edoc.getReviewDateTimeDate();
+                if (reviewDateTime != null) {
+                    ReportReviewed reportReviewed = rpr.addNewReportReviewed();
+                    reportReviewed.addNewDateTimeReportReviewed().setFullDate(Util.calDate(reviewDateTime));
+                    Util.writeNameSimple(reportReviewed.addNewName(), edoc.getReviewerName());
+                    String ohipNo = StringUtils.noNull(edoc.getReviewerOhip());
+                    if (ohipNo.length() <= 6) reportReviewed.setReviewingOHIPPhysicianId(ohipNo);
+                }
+
+                if (StringUtils.filled(edoc.getSource())) {
+                    Util.writeNameSimple(rpr.addNewSourceAuthorPhysician().addNewAuthorName(), edoc.getSource());
+                }
+                if (StringUtils.filled(edoc.getSourceFacility()))
+                    rpr.setSourceFacility(edoc.getSourceFacility());
+
+                if (edoc.getDocId() != null) {
+                    String annotation = getNonDumpNote(CaseManagementNoteLink.DOCUMENT, Long.valueOf(edoc.getDocId()), null);
+                    if (StringUtils.filled(annotation)) rpr.setNotes(annotation);
+                }
+                if (separateFile != null) addSeparateReportFile(separateFile);
+                addOneEntry(reportCategory);
+            } catch (Exception e) {
+                logger.error("Could not export document " + edoc.getDocId(), e);
+                exportError.add("Error! Document \"" + f.getName() + "\" could not be exported: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+                if (patientRec.sizeOfReportsArray() > reportIndex) patientRec.removeReports(reportIndex);
+                if (separateFile != null) separateFile.delete();
+            }
+        }
+    }
+
+    /**
+     * Writes the first email of an email field into a CDS email element, cleaned by
+     * {@link #toCdsEmail(String)}. The other emails are returned for the note. An email that cannot be made
+     * valid is not written, since the patient XML would fail the OMD schema; it is returned for the note too.
+     *
+     * @param email String the email field, may be null
+     * @param setter Consumer&lt;String&gt; sets the CDS email element
+     * @param owner String who the email belongs to, for the export log
+     * @return String the emails that go to the note, empty when none
+     */
+    String exportEmail(String email, Consumer<String> setter, String owner) {
+        if (StringUtils.empty(email)) return "";
+        // separators before the first email would leave an empty first entry
+        String[] emails = email.trim().replaceFirst("^[,;\\s]+", "").split("[,;\\s]+");
+        if (emails.length == 0 || emails[0].isEmpty()) return "";
+
+        String cdsEmail = toCdsEmail(emails[0]);
+        if (cdsEmail == null) {
+            exportError.add("Warning! Email of " + owner + " is not a valid email address, kept in the note");
+            return String.join(", ", emails);
+        }
+        setter.accept(cdsEmail);
+        return String.join(", ", Arrays.copyOfRange(emails, 1, emails.length));
+    }
+
+    /**
+     * Validates an email and rewrites it to the format the OMD schema accepts, or returns null when it cannot.
+     * A domain is cut at its first invalid character, and its last part after the dot is cut at its first
+     * character that is not a letter. The part before @ is never changed, since a changed name would be
+     * another person's address.
+     *
+     * @param email String the email to validate and rewrite
+     * @return String the email the OMD schema accepts, or null
+     */
+    String toCdsEmail(String email) {
+        if (email == null) return null;
+        email = email.trim();
+        if (isCdsEmail(email) && hasLetterTopLevelDomain(email)) return email;
+
+        int atIndex = email.indexOf('@');
+        if (atIndex <= 0) return null;
+        String localPart = email.substring(0, atIndex);
+        String domainPart = email.substring(atIndex + 1);
+
+        // for the domain part, find the first invalid character and truncate there
+        int invalidCharIndex = 0;
+        while (invalidCharIndex < domainPart.length() && isEmailDomainChar(domainPart.charAt(invalidCharIndex))) invalidCharIndex++;
+        domainPart = domainPart.substring(0, invalidCharIndex);
+
+        // the domain ends with letters only after the last dot
+        int lastDotIndex = domainPart.lastIndexOf('.');
+        if (lastDotIndex > 0 && lastDotIndex < domainPart.length() - 1) {
+            int nonLetterIndex = lastDotIndex + 1;
+            while (nonLetterIndex < domainPart.length() && isAsciiLetter(domainPart.charAt(nonLetterIndex))) nonLetterIndex++;
+            domainPart = domainPart.substring(0, nonLetterIndex);
+        }
+
+        String reconstructed = localPart + "@" + domainPart;
+        return isCdsEmail(reconstructed) && hasLetterTopLevelDomain(reconstructed) ? reconstructed : null;
+    }
+
+    /**
+     * Returns the part of a lab PDF file name that tells the lab apart. The accession number gets the lab number
+     * added, since cleaning the file name can make two accession numbers equal (for example "A/B" and "A-B").
+     *
+     * @param key String the accession number, or "noAccessionNum_" and the lab number
+     * @param lab Hl7TextInfo the lab
+     * @return String the key for the file name
+     */
+    private String labFileKey(String key, Hl7TextInfo lab) {
+        return key.startsWith("noAccessionNum_") ? key : key + "_" + lab.getLabNumber();
+    }
+
+    private boolean hasLetterTopLevelDomain(String email) {
+        String domainPart = email.substring(email.indexOf('@') + 1);
+        String tld = domainPart.substring(domainPart.lastIndexOf('.') + 1);
+        if (tld.isEmpty()) return false;
+        // an international top level domain is written as "xn--" and letters or digits
+        if (tld.toLowerCase().startsWith("xn--") && tld.length() > 4) return true;
+        for (int i = 0; i < tld.length(); i++) {
+            if (!isAsciiLetter(tld.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean isCdsEmail(String email) {
+        return email.length() <= CDS_EMAIL_MAX_LENGTH && CDS_EMAIL_PATTERN.matcher(email).matches();
+    }
+
+    private boolean isEmailDomainChar(char c) {
+        return isAsciiLetter(c) || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+    }
+
+    private boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /**
+     * Creates a folder inside the patient's PDF export folder, if it does not exist yet.
+     *
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @param name String the name of the folder to create
+     * @param demoNo String the patient number, for the log
+     * @return File the folder
+     */
+    private File createExportSubFolder(Path patientFolderPath, String name, String demoNo) {
+        Path directory = patientFolderPath.resolve(name);
+        if (!Files.isDirectory(directory)) {
+            try {
+                Files.createDirectory(directory);
+            } catch (IOException e) {
+                // the folder path holds the patient's name and health number, so neither the path nor the
+                // exception (its message repeats the path) is logged, only the folder name and the error type
+                logger.error("Failed to create export directory " + name + " for patient " + demoNo + ": " + e.getClass().getSimpleName());
+            }
+        }
+        return directory.toFile();
+    }
+
+    /**
+     * Prints the patient's chart (master record, appointments, CPP, allergies, medications, preventions, ticklers,
+     * disease registry, admissions, issues and notes) to &lt;demographicNo&gt;_echart.pdf in the patient folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @throws IOException if the PDF cannot be written
+     */
+    private void echartToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) throws IOException {
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            OscarChartPrinter printer = new OscarChartPrinter(demographic, baos);
+            int demographicNumber = demographic.getDemographicNo();
+            printer.setNewPage(true);
+            printer.printDocHeaderFooter();
+
+            printer.printMasterRecord();
+            printer.printAppointmentHistory();
+            printer.setNewPage(true);
+
+            printCppItem(loggedInInfo, printer, "Social History", "SocHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Medical History", "MedHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Ongoing Concerns", "Concerns", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Reminders", "Reminders", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Family History", "FamHistory", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Risk Factors", "RiskFactors", demographicNumber);
+            printCppItem(loggedInInfo, printer, "Other Medications", "OMeds", demographicNumber);
+            printer.setNewPage(true);
+
+            List<Allergy> allergies = allergyManager.getActiveAllergies(loggedInInfo, demographic.getDemographicNo());
+            if (!allergies.isEmpty()) {
+                printer.printAllergies(allergies);
+            }
+            printer.printRx(loggedInInfo, String.valueOf(demographicNumber));
+
+            printer.printPreventions();
+            printer.printTicklers(loggedInInfo);
+            printer.printDiseaseRegistry();
+
+            printer.printCurrentAdmissions();
+            printer.printPastAdmissions();
+
+            printer.printCurrentIssues();
+
+            List<CaseManagementNote> notes = cmm.getNotes(demographicNumber + "");
+            notes = filterOutCpp(notes);
+            if (!notes.isEmpty()) {
+                printer.addSectionHeading("Encounter Notes");
+                printer.printNotes(notes, true);
+            }
+            printer.finish();
+
+            byte[] pdfBytes = baos.toByteArray();
+            Path exportPath = patientFolderPath.resolve(demographic.getDemographicNo() + "_echart.pdf");
+            Files.write(exportPath, pdfBytes);
+
+        } catch (DocumentException e) {
+            logger.error("Error while converting chart to PDF", e);
+            exportError.add("Error! The chart of Patient " + demographic.getDemographicNo() + " could not be printed to PDF, not exported");
+        }
+
+    }
+
+    /**
+     * Prints each lab of the patient to labs/ in the patient's PDF export folder, one PDF per accession number.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @return LinkedHashMap&lt;String, Hl7TextInfo&gt; the printed labs by accession number
+     */
+    private LinkedHashMap<String, Hl7TextInfo> labsToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) {
+        String demoNo = String.valueOf(demographic.getDemographicNo());
+        List<Hl7TextInfo> labResults = labManager.getHl7TextInfo(loggedInInfo, demographic.getDemographicNo());
+        LinkedHashMap<String, Hl7TextInfo> accessionMap = new LinkedHashMap<>();
+        for (Hl7TextInfo hl7TextInfo : labResults) {
+            if (hl7TextInfo.getAccessionNumber() == null || hl7TextInfo.getAccessionNumber().equals("")) {
+                // labs without an accession number each keep their own entry
+                accessionMap.put("noAccessionNum_" + hl7TextInfo.getLabNumber(), hl7TextInfo);
+            } else {
+                if (!accessionMap.containsKey(hl7TextInfo.getAccessionNumber())) accessionMap.put(hl7TextInfo.getAccessionNumber(), hl7TextInfo);
+            }
+        }
+        if (accessionMap.isEmpty()) return accessionMap;
+
+        File labDirectory = createExportSubFolder(patientFolderPath, "labs", demoNo);
+        for (Map.Entry<String, Hl7TextInfo> entry : accessionMap.entrySet()) {
+            Hl7TextInfo result = entry.getValue();
+            String labFileName = (demographic.getLastName() + "_" + demographic.getFirstName() + "_" + demographic.getHin() + "_" + demographic.getDemographicNo() + "_" + demographic.getFormattedDob() + "_" + labFileKey(entry.getKey(), result) + ".pdf")
+                    .replaceAll("[/\\\\:*?\"<>|]", "-");
+            File labFile = null;
+            try {
+                labFile = PathValidationUtils.validatePath(labFileName, labDirectory);
+                try (OutputStream fos = Files.newOutputStream(labFile.toPath())) {
+                    LabPDFCreator pdfCreator = new LabPDFCreator(fos, result.getLabNumber() + "", loggedInInfo.getLoggedInProviderNo());
+                    pdfCreator.printPdf();
+                }
+            } catch (Exception e) {
+                logger.error("Failed to print lab " + result.getLabNumber() + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
+                exportError.add("Error! A lab of Patient " + demoNo + " could not be printed to PDF, not exported");
+                // a lab that fails halfway leaves a broken PDF behind
+                if (labFile != null) labFile.delete();
+            }
+        }
+        return accessionMap;
+    }
+
+    /**
+     * Copies each document of the patient to documents/ in the patient's PDF export folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographic Demographic the patient
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @return List&lt;EDoc&gt; the documents of the patient
+     * @throws IOException if a document cannot be copied
+     */
+    private List<EDoc> copyPDFDocuments(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) throws IOException {
+        ArrayList<EDoc> edoc_list = EDocUtil.listDemoDocs(loggedInInfo, demographic.getDemographicNo() + "");
+        for (EDoc edoc : edoc_list) {
+            // fetch document, copy to new document directory
+            Path documentDirectory = createExportSubFolder(patientFolderPath, "documents", String.valueOf(demographic.getDemographicNo())).toPath();
+            if (edoc.getFilePath() == null) {
+                exportError.add("Error! Document file path does not exist! " + edoc.getFileName());
+            } else {
+                Path filePath = Paths.get(edoc.getFilePath());
+                Path target = documentDirectory.resolve(filePath.getFileName());
+                if (Files.exists(target)) {
+                    // another document of the patient points to the same stored file, which is already copied
+                    continue;
+                }
+                if (Files.exists(filePath)) {
+                    // one document that fails is left out with an error, the rest of the export goes on
+                    try {
+                        Files.copy(filePath, target);
+                    } catch (IOException e) {
+                        logger.error("Could not copy document " + edoc.getDocId() + " of patient " + demographic.getDemographicNo() + ": " + e.getClass().getSimpleName());
+                        exportError.add("Error! Document \"" + filePath.getFileName() + "\" could not be copied, not exported");
+                        // a copy that fails halfway can leave a broken file behind
+                        try {
+                            Files.deleteIfExists(target);
+                        } catch (IOException deleteError) {
+                            logger.error("Could not remove the broken copy of document " + edoc.getDocId() + " of patient " + demographic.getDemographicNo() + ": " + deleteError.getClass().getSimpleName());
+                        }
+                    }
+                } else {
+                    exportError.add("Error! Document \"" + filePath.getFileName() + "\" does not exist!");
+                }
+            }
+        }
+        return edoc_list;
+    }
+
+    private List<CaseManagementNote> filterOutCpp(Collection<CaseManagementNote> notes) {
+        List<CaseManagementNote> filteredNotes = new ArrayList<CaseManagementNote>();
+        for (CaseManagementNote note : notes) {
+            boolean skip = false;
+            for (CaseManagementIssue issue : note.getIssues()) {
+                for (int x = 0; x < cppIssues.length; x++) {
+                    if (issue.getIssue().getCode().equals(cppIssues[x])) {
+                        skip = true;
+                    }
+                }
+            }
+            if (!skip) {
+                filteredNotes.add(note);
+            }
+        }
+        return filteredNotes;
+    }
+
+    private void printCppItem(LoggedInInfo loggedInInfo, OscarChartPrinter printer, String header, String issueCode, int demographicNo) throws DocumentException {
+//		Collection<CaseManagementNote> notes = cmm.getNotes(loggedInInfo, demographicNo, new String[] {issueCode});
+        Collection<CaseManagementNote> notes = caseManagementNoteDao.findNotesByDemographicAndIssueCode(demographicNo, new String[]{issueCode});
+        if (!notes.isEmpty()) {
+            printer.printCPPItem(header, notes);
+            printer.printBlankLine();
+        }
+    }
+
+    /**
+     * Prints every current eForm of the patient to PDF and adds it as a Report. Each PDF is a separate file next
+     * to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    @SuppressWarnings("unchecked")
+    void exportEformReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<Object[]> eformPDFList = eformToPDF(loggedInInfo, demoNo, new File(tmpDir));
+
+        // map each eform into the CDS XML as a report
+        for (Object[] result : eformPDFList) {
+            Map<String, Object> eform = (Map<String, Object>) result[0];
+            File exportFile = (File) result[1];
+            int fdid = (int) eform.get("id");
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+            // the CDS report sub class holds at most 60 characters
+            String formName = (String) eform.get("formName");
+            if (StringUtils.filled(formName)) {
+                reports.setSubClass(formName.length() > 60 ? formName.substring(0, 60) : formName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(fdid + "");
+
+            String eformAuthorId = (String) eform.get("providerNo");
+            Provider eformAuthor = null;
+            if (StringUtils.filled(eformAuthorId)) {
+                eformAuthor = providerCache.computeIfAbsent(eformAuthorId, id -> providerManager.getProvider(loggedInInfo, id));
+            }
+            if (eformAuthor != null) {
+                String eformAuthorFirstName = eformAuthor.getFirstName();
+                String eformAuthorLastName = eformAuthor.getLastName();
+
+                if (StringUtils.filled(eformAuthorFirstName) && StringUtils.filled(eformAuthorLastName)) {
+                    PersonNameSimple author = reports.addNewSourceAuthorPhysician().addNewAuthorName();
+                    author.setFirstName(eformAuthorFirstName);
+                    author.setLastName(eformAuthorLastName);
+                } else {
+                    if (StringUtils.filled(eformAuthorFirstName)) {
+                        reports.addNewSourceAuthorPhysician().setAuthorFreeText(eformAuthorFirstName);
+                    }
+                    if (StringUtils.filled(eformAuthorLastName)) {
+                        reports.addNewSourceAuthorPhysician().setAuthorFreeText(eformAuthorLastName);
+                    }
+                }
+            }
+
+            // the form date and form time are separate columns; combine them in the local time zone
+            java.sql.Date eformRequestDate = (java.sql.Date) eform.get("formDate");
+            java.sql.Time eformRequestTime = (java.sql.Time) eform.get("formTime");
+            if (eformRequestDate != null) {
+                LocalDateTime requestDateTime = eformRequestTime != null
+                        ? LocalDateTime.of(eformRequestDate.toLocalDate(), eformRequestTime.toLocalTime())
+                        : eformRequestDate.toLocalDate().atStartOfDay();
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(Date.from(requestDateTime.atZone(ZoneId.systemDefault()).toInstant())));
+            }
+
+            String subject = (String) eform.get("subject");
+            if (StringUtils.filled(subject)) {
+                reports.setNotes(subject);
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
+    }
+
+    /**
+     * Prints every current eForm of the patient to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {eForm data map, PDF file} pair per printed eForm
+     */
+    List<Object[]> eformToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<Map<String, Object>> eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
+        List<Object[]> eformPDFList = new ArrayList<>(); // [eform, exportFile]
+        if (eforms == null || eforms.isEmpty()) return eformPDFList;
+
+        /*
+         * create a PDF from each eForm and collect the
+         * new path for each PDF.
+         */
+        ExecutorService executor = Executors.newFixedThreadPool(
+                Math.min(eforms.size(), Runtime.getRuntime().availableProcessors() * 2));
+
+        List<Future<Object[]>> futures = new ArrayList<>();
+
+        for (Map<String, Object> eform : eforms) {
+            futures.add(executor.submit(() -> {
+                int fdid = (int) eform.get("id");
+                Path eformPDFPath = eformManager.createEformPDF(loggedInInfo, fdid);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", directory);
+                Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                return new Object[]{eform, exportFile};
+            }));
+        }
+        executor.shutdown();
+
+        // check each thread for completion
+        for (Future<Object[]> future : futures) {
+            try {
+                eformPDFList.add(future.get());
+            } catch (ExecutionException e) {
+                logger.error("Failed to generate eForm PDF", e.getCause());
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("Interrupted while generating eForm PDFs", e);
+                exportError.add("Error! An eForm of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return eformPDFList;
+    }
+
+    /**
+     * Prints every consultation request of the patient to PDF and adds it as a Report. Each PDF is a separate file
+     * next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    void exportConsultationReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<Object[]> consultationRequestPDFList = consultRequestToPDF(loggedInInfo, demoNo, new File(tmpDir));
+
+        for (Object[] result : consultationRequestPDFList) {
+            ConsultationRequestSearchResult consultationRequest = (ConsultationRequestSearchResult) result[0];
+            File exportFile = (File) result[1];
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.CONSULTANT_REPORT);
+            // the CDS report sub class holds at most 60 characters
+            String serviceName = consultationRequest.getServiceName();
+            if (StringUtils.filled(serviceName)) {
+                reports.setSubClass(serviceName.length() > 60 ? serviceName.substring(0, 60) : serviceName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(consultationRequest.getId() + "");
+
+            if (consultationRequest.getReferralDate() != null) {
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(consultationRequest.getReferralDate()));
+            }
+            if (consultationRequest.getLastFollowUp() != null) {
+                reports.addNewEventDateTime().setFullDateTime(Util.calDateTZD(consultationRequest.getLastFollowUp()));
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
+    }
+
+    /**
+     * Prints every consultation request of the patient (all statuses except 7) to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {consultation request, PDF file} pair per printed consultation
+     */
+    List<Object[]> consultRequestToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<ConsultationRequestSearchResult> consultRequestList = new ArrayList<>();
+        // the search leaves out Completed (4) and Booking Confirmed (5) unless asked for them by status
+        for (Integer status : new Integer[]{null, 4, 5}) {
+            ConsultationRequestSearchFilter filter = new ConsultationRequestSearchFilter();
+            filter.setDemographicNo(Integer.parseInt(demoNo));
+            filter.setStatus(status);
+            int consultationRequestCount = consultationManager.getConsultationCount(filter);
+            if (consultationRequestCount == 0) continue;
+            filter.setNumToReturn(consultationRequestCount);
+            try {
+                consultRequestList.addAll(consultationManager.search(loggedInInfo, filter));
+            } catch (RuntimeException e) {
+                // for example the user may not read consultations; the rest of the patient is still exported
+                logger.error("Could not read the consultation requests of patient " + demoNo + ": " + e.getClass().getSimpleName());
+                exportError.add("Error! Consultation requests of Patient " + demoNo + " could not be read, not exported");
+                return new ArrayList<>();
+            }
+        }
+
+        List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
+        for (ConsultationRequestSearchResult consultRequest : consultRequestList) {
+            try {
+                Path consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_consult_" + consultRequest.getId() + ".pdf", directory);
+                Files.move(consultationRequestPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                consultationRequestPDFList.add(new Object[]{consultRequest, exportFile});
+            } catch (Exception e) {
+                logger.error("Failed to generate consultation request PDF", e);
+                exportError.add("Error! A consultation request of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return consultationRequestPDFList;
+    }
+
+    /**
+     * Prints every patient form (such as AR and WCB) of the patient to PDF and adds it as a Report. Each PDF is a
+     * separate file next to the patient XML, named in the report FilePath (OntarioMD Implementation Guide 15.1).
+     *
+     * @param patientRec PatientRecord the patient record the Reports are added to
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param tmpDir String the export folder
+     */
+    void exportPatientFormReports(PatientRecord patientRec, LoggedInInfo loggedInInfo, String demoNo, String tmpDir) {
+        List<Object[]> patientFormPDFList = formsToPDF(loggedInInfo, demoNo, new File(tmpDir));
+
+        // map each form into the CDS XML as a report
+        for (Object[] result : patientFormPDFList) {
+            EctFormData.PatientForm patientForm = (EctFormData.PatientForm) result[0];
+            File exportFile = (File) result[1];
+
+            Reports reports = patientRec.addNewReports();
+            reports.setFormat(cdsDt.ReportFormat.BINARY);
+            reports.setClass1(cdsDt.ReportClass.OTHER_LETTER);
+            // the CDS report sub class holds at most 60 characters
+            String formName = patientForm.getFormName();
+            if (StringUtils.filled(formName)) {
+                reports.setSubClass(formName.length() > 60 ? formName.substring(0, 60) : formName);
+            }
+            reports.setFileExtensionAndVersion("PDF");
+            reports.setMessageUniqueID(patientForm.getFormId());
+
+            if (patientForm.created != null) {
+                reports.addNewSentDateTime().setFullDateTime(Util.calDateTZD(patientForm.created));
+            }
+            if (patientForm.edited != null) {
+                reports.addNewEventDateTime().setFullDateTime(Util.calDateTZD(patientForm.edited));
+            }
+
+            reports.setFilePath(exportFile.getName());
+            patientSeparateFiles.add(exportFile);
+            addOneEntry(REPORTBINARY);
+        }
+    }
+
+    /**
+     * Prints every patient form that has a Jasper template to a PDF file in the given folder.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param directory File the folder the PDFs are written to
+     * @return List&lt;Object[]&gt; one {patient form, PDF file} pair per printed form
+     */
+    List<Object[]> formsToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
+        List<EctFormData.PatientForm> patientForms;
+        try {
+            patientForms = formsManager.getEncounterFormsbyDemographicNumber(loggedInInfo, Integer.parseInt(demoNo), false, false);
+        } catch (RuntimeException e) {
+            // for example the user may not read forms; the rest of the patient is still exported
+            logger.error("Could not read the forms of patient " + demoNo + ": " + e.getClass().getSimpleName());
+            exportError.add("Error! Forms of Patient " + demoNo + " could not be read, not exported");
+            return new ArrayList<>();
+        }
+        List<Object[]> patientFormPDFList = new ArrayList<>(); // [form, exportFile]
+        if (patientForms == null || patientForms.isEmpty()) return patientFormPDFList;
+
+        // HttpServletRequest is not thread-safe for concurrent forward() calls,
+        // so patient forms must be rendered sequentially.
+        for (EctFormData.PatientForm patientForm : patientForms) {
+            try {
+                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, patientForm);
+                if (formPDFPath != null) {
+                    // the form id alone is not unique, each form type has its own table
+                    String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
+                    File exportFile = PathValidationUtils.validatePath(formFileName, directory);
+                    Files.move(formPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    patientFormPDFList.add(new Object[]{patientForm, exportFile});
+                }
+            } catch (Exception e) {
+                logger.error("Failed to generate patient form PDF", e);
+                exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
+            }
+        }
+
+        return patientFormPDFList;
+    }
+
+    /**
+     * Tells whether a report is too large to embed in the patient XML: over 10 MB, or more than the memory
+     * still available (free heap plus what the heap can still grow by).
+     *
+     * @param size long the report size in bytes
+     * @return boolean true when the report must go to a separate file
+     */
+    private boolean isTooLargeToEmbed(long size) {
+        Runtime runtime = Runtime.getRuntime();
+        long availableMemory = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory();
+        return size > MAX_EMBEDDED_REPORT_BYTES || size > availableMemory;
+    }
+
+    /**
+     * Writes a report that is too large to embed as its own file in the export folder (OntarioMD
+     * Implementation Guide 15.1). A file left half written by a failed copy is deleted.
+     *
+     * @param tmpDir String the export folder
+     * @param fileName String the name of the separate file, unique within the export
+     * @param source File the file to copy, or null to write data
+     * @param data byte[] the report bytes, used when source is null
+     * @return File the separate file
+     * @throws IOException when the file cannot be written
+     */
+    private File writeSeparateReportFile(String tmpDir, String fileName, File source, byte[] data) throws IOException {
+        File target = PathValidationUtils.validatePath(fileName, new File(tmpDir));
+        try {
+            if (source != null) {
+                Files.copy(source.toPath(), target.toPath());
+            } else {
+                Files.write(target.toPath(), data);
+            }
+        } catch (IOException e) {
+            Files.deleteIfExists(target.toPath());
+            throw e;
+        }
+        return target;
+    }
+
+    /**
+     * Adds a separate report file to the patient being exported. It is zipped into the same folder as the
+     * patient XML, whose report FilePath names it. The export log notes it, so the importing vendor knows
+     * this patient uses separate report files.
+     *
+     * @param separateFile File the separate report file
+     */
+    private void addSeparateReportFile(File separateFile) {
+        patientSeparateFiles.add(separateFile);
+        logger.warn("Report " + separateFile.getName() + " of " + separateFile.length() + " bytes exported as a separate file, not embedded");
+        exportError.add("Report \"" + separateFile.getName() + "\" is larger than 10 MB, exported as a separate file next to the patient XML");
+    }
+
+    /**
+     * Writes one OBX of a lab that carries a file (an embedded PDF) as a CDS Report of class
+     * "Lab Report", since a lab result value can only hold 120 characters of text.
+     *
+     * @param report Reports the new report element to fill
+     * @param h MessageHandler the parsed lab message
+     * @param name String the test name reported by the lab, used as the report sub class
+     * @param result String the OBX value: the base64 PDF
+     * @param comments String the OBX comments, or null
+     * @param i int the OBR index
+     * @param j int the OBX index
+     * @param demoNo String the patient number, used with the lab number to name a PDF too large to embed
+     * @param labNo int the lab number
+     * @param tmpDir String the export folder that the separate PDF is written to
+     */
+    void exportEmbeddedLabReport(Reports report, MessageHandler h, String name, String result, String comments, int i, int j, String demoNo, int labNo, String tmpDir) {
+        // a value that is not base64 is kept as a text report instead of a broken PDF
+        if (BASE64_PATTERN.matcher(result.trim()).matches()) {
+            byte[] pdf = Base64.decodeBase64(result.trim());
+            String fileExt = Util.mimeToExt("application/pdf");
+            File separateFile = null;
+            if (isTooLargeToEmbed(pdf.length)) {
+                try {
+                    separateFile = writeSeparateReportFile(tmpDir, demoNo + "_lab_" + labNo + "_" + i + "-" + j + fileExt, null, pdf);
+                } catch (IOException e) {
+                    // the PDF is already in memory, so it is embedded instead
+                    logger.error("Could not write lab " + labNo + " PDF as a separate file, embedding it", e);
+                }
+            }
+            if (separateFile != null) {
+                report.setFilePath(separateFile.getName());
+                addSeparateReportFile(separateFile);
+            } else {
+                report.addNewContent().setMedia(pdf);
+            }
+            report.setFormat(cdsDt.ReportFormat.BINARY);
+            report.setFileExtensionAndVersion(fileExt);
+            addOneEntry(REPORTBINARY);
+        } else {
+            report.addNewContent().setTextContent(result);
+            report.setFormat(cdsDt.ReportFormat.TEXT);
+            report.setFileExtensionAndVersion(".txt");
+            addOneEntry(REPORTTEXT);
+        }
+        report.setClass1(cdsDt.ReportClass.LAB_REPORT);
+
+        // the CDS report sub class holds at most 60 characters
+        if (StringUtils.filled(name)) {
+            report.setSubClass(name.length() > 60 ? name.substring(0, 60) : name);
+        }
+
+        String observationDate = h.getTimeStamp(i, j);
+        if (UtilDateUtilities.StringToDate(observationDate, "yyyy-MM-dd HH:mm:ss") != null) {
+            report.addNewEventDateTime().setFullDateTime(Util.calDate(observationDate));
+        }
+
+        String requestDate = h.getRequestDate(i);
+        if (UtilDateUtilities.StringToDate(requestDate, "yyyy-MM-dd HH:mm:ss") != null) {
+            report.addNewSentDateTime().setFullDateTime(Util.calDate(requestDate));
+        }
+
+        if (StringUtils.filled(h.getPatientLocation())) {
+            report.setSourceFacility(h.getPatientLocation());
+        }
+
+        if (StringUtils.filled(h.getAccessionNum())) {
+            report.setMessageUniqueID(h.getAccessionNum());
+        }
+
+        if (StringUtils.filled(h.getDocName())) {
+            Util.writeNameSimple(report.addNewRecipientName(), h.getDocName());
+        }
+
+        // OBX comments and the patient level lab comment share the one Notes field
+        String notes = Util.addLine(comments, h.getNteForPID());
+        if (StringUtils.filled(notes)) {
+            report.setNotes(Util.replaceTags(notes));
+        }
+    }
+
     private void exportLabResult(HashMap<String, String> labMea, LaboratoryResults labResults, String demoNo) {
 
         //lab test code, test name, test name reported by lab
@@ -3395,16 +4278,22 @@ public class DemographicExportAction42Action extends ActionSupport {
 		if (abnormalFlag.equals("N")) labResults.setResultNormalAbnormalFlag(cdsDt.ResultNormalAbnormalFlag.N);
 */
         //lab unit of measure
-        String measureData = StringUtils.noNull(labMea.get("measureData"));
+        String measureData = StringUtils.noNull(labMea.get("measureData")).replaceAll("[^\\x09\\x0A\\x0D\\x20-\\uD7FF\\uE000-\\uFFFD]", "");
+        // a result value holds at most 120 characters; longer text is kept whole in TestResultsInformationReportedByTheLab
+        String fullResultText = null;
         if (StringUtils.filled(measureData)) {
             LaboratoryResults.Result result = labResults.addNewResult();
-            if (measureData.length() > 120 && !Base64.isBase64(measureData)) {
+            if (measureData.length() > 120) {
+                fullResultText = measureData;
                 measureData = measureData.substring(0, 120);
-                exportError.add("Error! Result text length > 120 - truncated; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
+                exportError.add("Error! Result text length > 120 - truncated, full text in Test Results Information; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
             }
             result.setValue(measureData);
             measureData = labMea.get("unit");
             if (StringUtils.filled(measureData)) result.setUnitOfMeasure(measureData);
+        }
+        if (fullResultText != null) {
+            labResults.setTestResultsInformationReportedByTheLab(Util.replaceTags(fullResultText));
         }
 
         //lab accession number
@@ -3513,19 +4402,17 @@ public class DemographicExportAction42Action extends ActionSupport {
         return dosageMultiple[0].trim();
     }
 
-    private String getProviderName(String providerNo) {
+    private String getProviderName(LoggedInInfo loggedInInfo, String providerNo) {
         if (StringUtils.isNullOrEmpty(providerNo)) {
             return "";
         }
-        ProviderDao providerDao = SpringUtils.getBean(ProviderDao.class);
-
-        Provider p = providerDao.getProvider(providerNo);
-
-        if (p == null) {
+        providerCache.computeIfAbsent(providerNo, id -> providerManager.getProvider(loggedInInfo, id));
+        Provider provider = providerCache.get(providerNo);
+        if (provider == null) {
             return "";
         }
 
-        return p.getFirstName() + "_" + p.getLastName() + "_" + p.getOhipNo();
+        return provider.getFirstName() + "_" + provider.getLastName() + "_" + provider.getOhipNo();
     }
 
     public Boolean validateExport(File f) {
@@ -3575,11 +4462,9 @@ public class DemographicExportAction42Action extends ActionSupport {
         Document doc = null;
         try {
             doc = builder.parse(f);
-        } catch (SAXException e) {
+        } catch (Exception e) {
             logger.error("Parse exception", e);
-            return false;
-        } catch (IOException e) {
-            logger.error("Parse exception", e);
+            exportError.add("XML file is not valid: " + e.getMessage());
             return false;
         }
 
@@ -3587,11 +4472,9 @@ public class DemographicExportAction42Action extends ActionSupport {
         Validator validator = schema.newValidator();
         try {
             validator.validate(new DOMSource(doc));
-        } catch (SAXException e) {
-            logger.error("In file '" + f.getName() + "': " + e.getMessage());
-            return false;
-        } catch (IOException e) {
-            logger.error("In file '" + f.getName() + "': " + e.getMessage());
+        } catch (Exception e) {
+            logger.error("In file '{}': {}", f.getName(), e.getMessage());
+            exportError.add("XML file is not valid: " + e.getMessage());
             return false;
         }
         return result;
