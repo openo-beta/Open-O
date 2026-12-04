@@ -1008,7 +1008,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         if (healthCard != null) {
             hin = StringUtils.noNull(healthCard.getNumber());
             if (hin.isEmpty()) {
-                err_data.add("Error! No health card number");
+                err_data.add("Error! No health card number. File id " + uniqueSourceFileId);
             }
         }
 
@@ -1023,7 +1023,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             month_of_birth = birthDateParts[1];
             date_of_birth = birthDateParts[2];
         } else {
-            err_data.add("Error! No Date Of Birth");
+            err_data.add("Error! No Date Of Birth. File id " + uniqueSourceFileId);
         }
 
         /*
@@ -1086,6 +1086,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     err_data, warnings, timeShiftInDays);
             demographicNo = demographic.getDemographicNo() + "";
         }
+
+        entries.put(PATIENTID + importNo, Integer.parseInt(demographicNo));
 
         patientName = demographic.getFormattedName();
 
@@ -3335,7 +3337,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             if (!cellPhone.isEmpty())
                 demographicExtDao.addKey(primaryPhysician, demographicNo, "demo_cell", cellPhone);
 
-            entries.put(PATIENTID + importNo, demographicNo);
             insertIntoAdmission(demographicNo + "", uvID);
         }
         return demographic;
