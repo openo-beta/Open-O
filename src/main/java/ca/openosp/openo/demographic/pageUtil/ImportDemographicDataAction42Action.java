@@ -486,6 +486,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      */
     private void processXmlFilesInDirectory(LoggedInInfo loggedInInfo, Path fileDirectory, ArrayList<String> warnings, ArrayList<String[]> logs,
                                             HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws Exception {
+
+        // current parent directory could also contain attachments found in the same directory
+        currentDirectory = fileDirectory.toString();
+
         try (DirectoryStream<Path> directoryStream = Files.newDirectoryStream(fileDirectory)) {
             for (Path stream : directoryStream) {
                 if (Files.isDirectory(stream)) {
@@ -2731,6 +2735,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                 File sourceFile = resolveReportSourceFile(currentDirectory, filePath, contentType);
                                 if (sourceFile == null) {
                                     err_data.add("Error! Cannot locate file for Report (" + (i + 1) + ")");
+                                    logger.error("Error! Cannot locate file for Report (" + (i + 1) + ")");
                                     continue;
                                 }
 
