@@ -195,9 +195,8 @@
                 <input type="hidden" name="demographicId" value="${demographicId}"/>
                 <input type="hidden" name="fdid" value="${fdid}"/>
                 <input type="hidden" name="fid" id="fid" value="<c:out value='${fid}'/>"/>
-                <input type="hidden" name="openEFormAfterEmail" value="${openEFormAfterEmail}"/>
-                <input type="hidden" name="deleteEFormAfterEmail" value="${deleteEFormAfterEmail}"/>
                 <input type="hidden" name="transactionType" id="transactionType" value="${transactionType}"/>
+                <input type="hidden" name="composeKey" value="${e:forHtmlAttribute(composeKey)}"/>
 
                 <div class="card">
                     <div class="card-header">
@@ -371,6 +370,25 @@
                     </div>
                     <div class="card-footer">
                         <span class="icon-warning-sign"></span> Unencrypted Body of Email
+                    </div>
+                </div>
+
+                <div class="card mt-4">
+                    <div class="card-header">
+                        <h5 class="card-title">Footer</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="container">
+                            <div class="row">
+                                <div class="col-sm-12">
+                                    <c:set var="footerEmail"
+                                           value="${ empty param.footerEmail ? footerEmail : param.footerEmail }"/>
+                                    <p class="text-muted mb-2">Any text added into this section will be emailed but will not be included if this email is charted as a new note in the patient&#8217;s chart</p>
+                                    <textarea class="form-control" name="footerEmail" id="footerEmail" rows="4"
+                                              placeholder="Clinic signature, unsubscribe line, disclaimer...">${ e:forHtmlContent(not empty footerEmail ? footerEmail : '') }</textarea>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -635,10 +653,22 @@
         }
     });
 
+    // Set once the email is submitted, so a second click cannot send it again
+    let isEmailSubmitted = false;
+
+    // Browser Back can restore this page from its cache with Send locked and the spinner on; unlock it
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+            isEmailSubmitted = false;
+            HideSpin();
+        }
+    });
+
     function validateEmailForm() {
-        if (!validateForm()) {
+        if (isEmailSubmitted || !validateForm()) {
             return false;
         }
+        isEmailSubmitted = true;
         ShowSpin(true);
         return true;
     }
@@ -745,6 +775,7 @@
         const emailComposeForm = document.getElementById('emailComposeForm');
         const isAutoSend = "${isEmailAutoSend}" === "true";
         if (isAutoSend && validateForm()) {
+            isEmailSubmitted = true;
             ShowSpin(true);
             emailComposeForm.submit();
         }

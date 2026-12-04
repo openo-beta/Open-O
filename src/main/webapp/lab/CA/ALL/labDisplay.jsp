@@ -25,6 +25,7 @@
 --%>
 
 <%@ page import="java.nio.charset.StandardCharsets" %>
+<%@ page import="ca.openosp.openo.lab.ca.on.CommonLabResultData" %>
 <%@page import="com.fasterxml.jackson.databind.ObjectMapper" %>
 <%@page import="com.fasterxml.jackson.databind.node.ObjectNode" %>
 <%@page import="com.fasterxml.jackson.databind.node.ArrayNode" %>
@@ -262,6 +263,11 @@ Map<String, ExcellerisOntarioHandler.OrderStatus> missingTests = new HashMap<>()
 
 request.setAttribute("duplicateOfLab", duplicateOfLab);
 request.setAttribute("missingTests", missingTests);
+
+// Matched lab: open the eChart in the shared "encounter" window, so an open eChart is reused.
+// Unmatched lab: open the patient search in its own window, so it does not replace an open eChart.
+// Checked on the newest version, which the links send, as SearchPatient.do does. Unlink unlinks one version only.
+String eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "HL7")) ? "searchPatientWindow" : "encounter";
 
 /********************** Converted to this sport *****************************/
 
@@ -1366,6 +1372,8 @@ request.setAttribute("missingTests", missingTests);
             ackList = AcknowledgementData.getAcknowledgements(segmentID);
             segmentID = segmentIDs[idx];
             handler = handlers.get(idx);
+            // Each version can be linked differently, so the window is checked again for this version
+            eChartWindow = "0".equals(CommonLabResultData.searchPatient(segmentID, "HL7")) ? "searchPatientWindow" : "encounter";
         }
 
         boolean notBeenAcked = ackList.size() == 0;
@@ -1777,7 +1785,7 @@ request.setAttribute("missingTests", missingTests);
 
                                 <% if (searchProviderNo != null) { // null if we were called from e-chart%>
                                 <input type="button" value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/>"
-                                       onClick="popupStart(360, 680, '<%= request.getContextPath() %>/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', 'encounter')">
+                                       onClick="popupStart(360, 680, '<%= request.getContextPath() %>/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', '<%=eChartWindow%>')">
                                 <% } %>
                                 <input type="button" value="Req# <%=Encode.forHtmlAttribute(String.valueOf(reqTableID))%>" title="Link to Requisition"
                                        onclick="linkreq('<%=Encode.forJavaScript(segmentID)%>','<%=Encode.forJavaScript(String.valueOf(reqID))%>');"/>
@@ -1914,7 +1922,7 @@ request.setAttribute("missingTests", missingTests);
                                                                         <% if (searchProviderNo == null) { // we were called from e-chart%>
                                                                         <a href="javascript:window.close()">
                                                                                 <% } else { // we were called from lab module%>
-                                                                            <a href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', 'searchPatientWindow')">
+                                                                            <a href="javascript:popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', '<%=eChartWindow%>')">
                                                                                 <% } %>
                                                                                 <%=Encode.forHtml(String.valueOf(handler.getPatientName()))%>
                                                                             </a>
@@ -2962,7 +2970,7 @@ request.setAttribute("missingTests", missingTests);
 
             %>
             <td align="<%=Encode.forHtmlAttribute(String.valueOf(align))%>"><a
-                    href="<%=request.getContextPath() %>/lab/DownloadEmbeddedDocumentFromLab.do?labNo=<%= Encode.forHtmlAttribute(segmentID) %>&segment=<%=j%>&group=<%=k%><%=Encode.forUriComponent(String.valueOf(legacy))%>">PDF
+                    href="<%=request.getContextPath() %>/lab/DownloadEmbeddedDocumentFromLab.do?labNo=<%= Encode.forHtmlAttribute(segmentID) %>&segment=<%=j%>&group=<%=k%><%=legacy%>">PDF
                 Report</a></td>
             <%
             } else {
@@ -3186,7 +3194,7 @@ request.setAttribute("missingTests", missingTests);
                            onClick="printPDF('<%=Encode.forJavaScript(segmentID)%>')">
                     <% if (searchProviderNo != null) { // we were called from e-chart %>
                     <input type="button" value=" <fmt:setBundle basename="oscarResources"/><fmt:message key="oscarMDS.segmentDisplay.btnEChart"/> "
-                           onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', 'encounter')">
+                           onClick="popupStart(360, 680, '${pageContext.request.contextPath}/oscarMDS/SearchPatient.do?labType=HL7&segmentID=<%= Encode.forUriComponent(String.valueOf(segmentID)) %>&name=<%=Encode.forUriComponent(String.valueOf(handler.getLastName()+", "+handler.getFirstName()))%>', '<%=eChartWindow%>')">
 
                     <% } %>
                 </td>

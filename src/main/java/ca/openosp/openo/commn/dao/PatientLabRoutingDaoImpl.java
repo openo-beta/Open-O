@@ -20,7 +20,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class PatientLabRoutingDaoImpl extends AbstractDaoImpl<PatientLabRouting> implements PatientLabRoutingDao {
 
-
     public PatientLabRoutingDaoImpl() {
         super(PatientLabRouting.class);
     }
@@ -73,6 +72,20 @@ public class PatientLabRoutingDaoImpl extends AbstractDaoImpl<PatientLabRouting>
         Query q = entityManager.createQuery(query);
         q.setParameter(1, labNo);
         return this.getSingleResultOrNull(q);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public List<PatientLabRouting> findByLabNos(List<Integer> labNos) {
+        if (labNos == null || labNos.isEmpty()) {
+            return Collections.emptyList();
+        }
+        // Documents are routed in the same table and their ids can match a lab's id, so leave them out
+        Query q = entityManager.createQuery(
+                "select x from PatientLabRouting x where x.labNo in (:labNos) and x.labType <> :documentType");
+        q.setParameter("labNos", labNos);
+        q.setParameter("documentType", "DOC");
+        return q.getResultList();
     }
 
     @SuppressWarnings("unchecked")
