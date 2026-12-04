@@ -1037,7 +1037,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         if (existingDemographicNo != null && existingDemographicNo > 0) {
-            admission = admissionManager.getCurrentAdmission(programId, existingDemographicNo);
+            // the admission lookup needs a real program; without one (the command line default "0")
+            // there is no admission to check, which is reported below as a missing admission
+            if (NumberUtils.toInt(programId, 0) > 0) {
+                admission = admissionManager.getCurrentAdmission(programId, existingDemographicNo);
+            }
 
             // if the admission is null. That's a problem. An admission record is mandatory. The current patient record
             // is corrupted.
@@ -4318,6 +4322,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      *                              appended to the admission notes to track batch imports.
      */
     private void updateAdmission(int demoNo, String uniqueImportFileId) {
+        // the admission lookup needs a real program; the command line default "0" has none to mark
+        if (NumberUtils.toInt(programId, 0) <= 0) {
+            return;
+        }
         Admission admissionRecord = admissionManager.getAdmission(programId, demoNo);
 
         if (admissionRecord != null) {
