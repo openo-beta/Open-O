@@ -39,8 +39,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.EnumSet;
@@ -95,6 +97,9 @@ public class ImportDemographicDataCli {
 
     /** The log.ip column is narrow, so the audit tag is truncated to fit rather than dropped. */
     private static final int AUDIT_TAG_MAX_LENGTH = 50;
+
+    /** Numbered names tried for the warnings file before giving up. */
+    private static final int MAX_WARNINGS_FILE_ATTEMPTS = 100;
 
     // Distinct codes so a wrapper script can tell "denied" from "misconfigured" from "import failed".
     private static final int EXIT_OK = 0;
@@ -279,7 +284,9 @@ public class ImportDemographicDataCli {
 
     /**
      * Writes the warnings next to the import log as <importlog-basename>.warnings.log, readable
-     * only by the invoking user where the filesystem supports POSIX permissions.
+     * only by the invoking user where the filesystem supports POSIX permissions. The file is always
+     * new: when the name is taken (a same-second rerun, or a file or link someone placed there),
+     * a numbered name is used instead, and links are never followed.
      *
      * @param importLogPath String the path of the import log
      * @param warnings List&lt;String&gt; the import warnings
@@ -291,28 +298,45 @@ public class ImportDemographicDataCli {
         String logName = logPath.getFileName().toString();
         int dot = logName.lastIndexOf('.');
         String baseName = dot > 0 ? logName.substring(0, dot) : logName;
-        Path warningsPath = logPath.resolveSibling(baseName + ".warnings.log");
 
-        // Create the file with restrictive permissions first: setting them after the write would
-        // leave a window where the content is on disk under the default umask.
+        for (int n = 0; n < MAX_WARNINGS_FILE_ATTEMPTS; n++) {
+            String suffix = n == 0 ? "" : "-" + n;
+            Path warningsPath = logPath.resolveSibling(baseName + suffix + ".warnings.log");
+            try {
+                createOwnerOnlyFile(warningsPath);
+            } catch (FileAlreadyExistsException e) {
+                continue;
+            }
+            try (BufferedWriter out = Files.newBufferedWriter(warningsPath, StandardCharsets.UTF_8,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                for (String warning : warnings) {
+                    out.write(warning);
+                    out.newLine();
+                }
+            }
+            return warningsPath;
+        }
+        throw new FileAlreadyExistsException(baseName + ".warnings.log");
+    }
+
+    /**
+     * Creates a new empty file readable and writable only by the owner. The permissions are set at
+     * creation, so the content is never on disk under the default umask.
+     *
+     * @param path Path the file to create
+     * @throws FileAlreadyExistsException when a file or link already has that name
+     * @throws IOException when the file cannot be created
+     */
+    private static void createOwnerOnlyFile(Path path) throws IOException {
         Set<PosixFilePermission> ownerOnly =
                 EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
         try {
-            Files.createFile(warningsPath, PosixFilePermissions.asFileAttribute(ownerOnly));
-        } catch (FileAlreadyExistsException e) {
-            // Same-second rerun; the write below truncates it.
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(ownerOnly));
         } catch (UnsupportedOperationException e) {
             // Non-POSIX filesystem (Windows): the file inherits the directory ACL instead.
             logger.debug("POSIX permissions unsupported; warnings file inherits directory ACL.");
+            Files.createFile(path);
         }
-
-        try (BufferedWriter out = Files.newBufferedWriter(warningsPath, StandardCharsets.UTF_8)) {
-            for (String warning : warnings) {
-                out.write(warning);
-                out.newLine();
-            }
-        }
-        return warningsPath;
     }
 
     /**

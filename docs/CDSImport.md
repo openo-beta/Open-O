@@ -139,7 +139,7 @@ Importing /data/exports/avaros_export
 ... INFO  ... Done. 4 warning(s) written to: /var/lib/OscarDocument/CDS5_Import_Event_2024-02-03.10.15.00.warnings.log
 ```
 
-Import warnings (non-fatal issues like unmatched providers or missing fields) name patients, so they are not printed. They are written to `<import log name>.warnings.log` beside the import log, readable only by the user who ran the import.
+Import warnings (non-fatal issues like unmatched providers or missing fields) name patients, so they are not printed. They are written to `<import log name>.warnings.log` beside the import log, readable only by the user who ran the import. If that name is already taken, a numbered name such as `<import log name>-1.warnings.log` is used; an existing file is never overwritten.
 
 The import log is a text file (`CDS5_Import_Event_<date>.log`) written to `BASE_DOCUMENT_DIR` from `oscar.properties`. It contains one row per patient with counts of what was imported (demographics, medications, labs, notes, etc.).
 
