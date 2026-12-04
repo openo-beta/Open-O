@@ -343,7 +343,9 @@ public class EdtClientBuilder {
     }
 
     /**
-     * Configures SSL/TLS parameters on the HTTPConduit.
+     * Configures SSL/TLS parameters on the HTTPConduit used for MCEDT and HCV.
+     *
+     * @param conduit HTTPConduit the CXF HTTP conduit to configure
      */
     public static void configureSsl(HTTPConduit conduit) {
         TLSClientParameters tls = conduit.getTlsClientParameters();
@@ -352,7 +354,6 @@ public class EdtClientBuilder {
         }
         tls.setDisableCNCheck(true);
         tls.setTrustManagers(new X509TrustManager[]{new TrustAllManager()});
-        tls.setSecureSocketProtocol("TLS");
         conduit.setTlsClientParameters(tls);
     }
 
