@@ -194,6 +194,7 @@ import ca.openosp.openo.encounter.oscarMeasurements.data.Measurements;
 import ca.openosp.openo.lab.ca.all.pageUtil.LabPDFCreator;
 import ca.openosp.openo.lab.ca.all.parsers.Factory;
 import ca.openosp.openo.lab.ca.all.parsers.MessageHandler;
+import ca.openosp.openo.lab.ca.all.parsers.PATHL7Handler;
 import ca.openosp.openo.lab.ca.all.upload.ProviderLabRouting;
 import ca.openosp.openo.prevention.PreventionData;
 import ca.openosp.openo.providers.data.ProviderData;
@@ -1996,18 +1997,17 @@ public class DemographicExportAction42Action extends ActionSupport {
                                 String comments = null;
                                 for (int i = 0; i < h.getOBRCount(); i++) {
                                     for (int j = 0; j < h.getOBXCount(i); j++) {
-                                        String result = h.getOBXResult(i, j);
+                                        String result = getLabResult(h, i, j);
                                         comments = null;
                                         testNameReportedByLab = h.getOBXName(i, j);
                                         for (int k = 0; k < h.getOBXCommentCount(i, j); k++) {
                                             comments = Util.addLine(comments, h.getOBXComment(i, j, k));
                                         }
 
-                                        // an ED observation is a file even when the lab also has normal results
-                                        if (embeddedContent || "ED".equals(h.getOBXValueType(i, j))) {
-                                            if (StringUtils.filled(result)) {
-                                                exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j, demoNo, hl7TxtInfo.getLabNumber(), tmpDir);
-                                            }
+                                        // an ED observation is a file even when the lab also has normal results;
+                                        // one without a file still exports its comments as a lab result
+                                        if ((embeddedContent || "ED".equals(h.getOBXValueType(i, j))) && StringUtils.filled(result)) {
+                                            exportEmbeddedLabReport(patientRec.addNewReports(), h, testNameReportedByLab, result, comments, i, j, demoNo, hl7TxtInfo.getLabNumber(), tmpDir);
                                         } else if (StringUtils.filled(result) || StringUtils.filled(comments)) {
                                            exportLabResult(patientRec, hl7TextMessage, hl7TxtInfo, h, testNameReportedByLab, result, comments, demoNo, i, j);
                                         }
@@ -3905,7 +3905,15 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @return List&lt;Object[]&gt; one {eForm data map, PDF file} pair per printed eForm
      */
     List<Object[]> eformToPDF(LoggedInInfo loggedInInfo, String demoNo, File directory) {
-        List<Map<String, Object>> eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
+        List<Map<String, Object>> eforms;
+        try {
+            eforms = eformManager.findCurrentByDemographicIdNoData(loggedInInfo, Integer.parseInt(demoNo));
+        } catch (RuntimeException e) {
+            // for example the user may not read eForms; the rest of the patient is still exported
+            logger.error("Could not read the eForms of patient " + demoNo + ": " + e.getClass().getSimpleName());
+            exportError.add("Error! eForms of Patient " + demoNo + " could not be read, not exported");
+            return new ArrayList<>();
+        }
         List<Object[]> eformPDFList = new ArrayList<>(); // [eform, exportFile]
         if (eforms == null || eforms.isEmpty()) return eformPDFList;
 
@@ -4097,6 +4105,8 @@ public class DemographicExportAction42Action extends ActionSupport {
         for (EctFormData.PatientForm patientForm : patientForms) {
             try {
                 Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, patientForm);
+                // TODO: only BCAR2020, Rourke2017 and Rourke2020 have a PDF template; every other form
+                // comes back null and is left out without a line in the export log.
                 if (formPDFPath != null) {
                     // the form id alone is not unique, each form type has its own table
                     String formFileName = demoNo + "_form_" + patientForm.getFormName().replaceAll("[^A-Za-z0-9]", "") + "_" + patientForm.getFormId() + ".pdf";
@@ -4163,6 +4173,23 @@ public class DemographicExportAction42Action extends ActionSupport {
         patientSeparateFiles.add(separateFile);
         logger.warn("Report " + separateFile.getName() + " of " + separateFile.length() + " bytes exported as a separate file, not embedded");
         exportError.add("Report \"" + separateFile.getName() + "\" is larger than 10 MB, exported as a separate file next to the patient XML");
+    }
+
+    /**
+     * Reads the value of one OBX. An old-format PATHL7 lab keeps its PDF in the first part of the
+     * ED field instead of the last, so it is read from there, as the lab print does.
+     *
+     * @param h MessageHandler the parsed lab message
+     * @param i int the OBR index
+     * @param j int the OBX index
+     * @return String the OBX value, or null or an empty string when it has none
+     */
+    String getLabResult(MessageHandler h, int i, int j) {
+        String result = h.getOBXResult(i, j);
+        if (StringUtils.empty(result) && h instanceof PATHL7Handler && ((PATHL7Handler) h).isLegacy(i, j)) {
+            result = ((PATHL7Handler) h).getLegacyOBXResult(i, j);
+        }
+        return result;
     }
 
     /**

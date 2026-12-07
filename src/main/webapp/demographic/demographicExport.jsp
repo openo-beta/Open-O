@@ -470,6 +470,8 @@
                     <option
                             value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.CMS4)).toString()))%>">EMR DM 5.0</option>
 <%--                    <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.E2E)).toString()))%>">E2E</option>--%>
+                    <%-- TODO: the PDF export is not complete yet. It writes the PDFs to the server
+                         export folder only: no zip, no encryption, no download and no clean-up. --%>
                     <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.PDF)).toString()))%>">PDF</option>
                 </select>
 

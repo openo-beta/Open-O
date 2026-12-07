@@ -124,4 +124,16 @@ class DemographicExportEformUnitTest extends DemographicExportActionUnitTestBase
         assertThat(patientRec.getReportsArray(0).getSubClass()).isEqualTo("Good form");
         assertThat(action.exportError).anyMatch(line -> line.contains("Patient 54") && line.contains("could not be printed"));
     }
+
+    @Test
+    @DisplayName("should export no eForms and note it in the export log when the user may not read them")
+    void shouldSkipEforms_whenUserMayNotReadThem() {
+        when(DemographicExportAction42Action.eformManager.findCurrentByDemographicIdNoData(any(), eq(54)))
+                .thenThrow(new RuntimeException("missing required sec object (_eform)"));
+
+        action.exportEformReports(patientRec, loggedInInfo, "54", tmpDir.toString());
+
+        assertThat(patientRec.sizeOfReportsArray()).isZero();
+        assertThat(action.exportError).anyMatch(line -> line.contains("eForms of Patient 54 could not be read"));
+    }
 }

@@ -410,6 +410,8 @@ public class FormsManagerImpl implements FormsManager {
                 String pageImage = resourcePath + jrxmlFile.replace(".jrxml", ".png");
                 String reportUri = resourcePath + jrxmlFile;
 
+                // TODO: BCAR2020 keeps the data of each page apart, but this loads page 1 only, so
+                // pages 2-5 print blank. Pass the page number of the jrxml file (BCAR2020_pg3.jrxml = 3).
                 Properties recordData = formRecord.getFormRecord(loggedInInfo, Integer.parseInt(demographicNo), Integer.parseInt(formId));
                 recordData.setProperty("background_image", cl.getResource(pageImage).toString());
                 recordData.setProperty("s_languagePreferred", LanguageUtil.getLanguage(recordData.getProperty("s_languagePreferred", "")));
