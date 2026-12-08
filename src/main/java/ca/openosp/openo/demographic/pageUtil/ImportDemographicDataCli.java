@@ -257,6 +257,12 @@ public class ImportDemographicDataCli {
                 }
             }
 
+            // an import that stopped on an error still writes its log and warnings, then exits as failed
+            if (result != null && result.isStopped()) {
+                logger.error("Import stopped before the end after {}.", formatDuration(System.currentTimeMillis() - startedAt));
+                reportResult(result);
+                return EXIT_FAILED;
+            }
             logger.info("Import finished in {}.", formatDuration(System.currentTimeMillis() - startedAt));
             reportResult(result);
             return EXIT_OK;

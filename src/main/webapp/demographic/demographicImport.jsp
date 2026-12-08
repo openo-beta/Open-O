@@ -158,7 +158,7 @@
                         success: function (response) {
                             HideSpin();
                             const jsondata = JSON.parse(leadingJson(response));
-                            showResponse(file.name, jsondata.warnings, jsondata.importLog);
+                            showResponse(file.name, jsondata.warnings, jsondata.importLog, jsondata.stopped);
                             resolve(jsondata);
                         },
                         error: function (error) {
@@ -170,12 +170,17 @@
                 });
             }
 
-            function showResponse(fileName, warnings, importLog) {
+            function showResponse(fileName, warnings, importLog, stopped) {
                 const resultDiv = $('<div>');
 
                 resultDiv.append($('<h4>').text('File Name: ' + fileName));
 
-                resultDiv.append($('<h5>').text('Imported Successfully').css('color', 'green'));
+                // an import that stopped on an error still returns its log, so say clearly that it did not finish
+                if (stopped) {
+                    resultDiv.append($('<h5>').text('Import stopped before the end').css('color', 'red'));
+                } else {
+                    resultDiv.append($('<h5>').text('Imported Successfully').css('color', 'green'));
+                }
 
                 if (warnings && warnings.length > 0) {
                     resultDiv.append($('<h5>').text('Warnings:'));

@@ -305,16 +305,17 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         request.setAttribute("warnings", warnings);
         request.setAttribute("importlog", importResult.getImportLogPath());
         resetProviderBean(request);
-        generateResponse(response, warnings, importResult.getImportLogPath());
+        generateResponse(response, warnings, importResult.getImportLogPath(), importResult.isStopped());
         return SUCCESS;
     }
 
-    private void generateResponse(HttpServletResponse response, ArrayList<String> warnings, String importLog) {
+    private void generateResponse(HttpServletResponse response, ArrayList<String> warnings, String importLog, boolean stopped) {
         JSONObject json = new JSONObject();
         response.setContentType("text/javascript");
         try {
             json.put("warnings", warnings);
             json.put("importLog", importLog);
+            json.put("stopped", stopped);
             response.getWriter().write(json.toString());
         } catch (IOException | JSONException e) {
             logger.error("An error occurred while writing JSON response to the output stream", e);
@@ -350,11 +351,13 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         public final List<String> warnings;
         public final List<String[]> logs;
         public final String importLogPath;
+        public final boolean stopped;
 
-        ImportResult(List<String> warnings, List<String[]> logs, String importLogPath) {
+        ImportResult(List<String> warnings, List<String[]> logs, String importLogPath, boolean stopped) {
             this.warnings = Collections.unmodifiableList(warnings);
             this.logs = Collections.unmodifiableList(logs);
             this.importLogPath = importLogPath;
+            this.stopped = stopped;
         }
 
         public List<String> getWarnings() {
@@ -367,6 +370,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         public String getImportLogPath() {
             return importLogPath;
+        }
+
+        /**
+         * Tells whether the import stopped on an error before all files were processed.
+         *
+         * @return boolean true when the import stopped early; the import log is still written
+         */
+        public boolean isStopped() {
+            return stopped;
         }
     }
 
@@ -443,6 +455,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         ArrayList<String> warnings = new ArrayList<>();
         ArrayList<String[]> logs = new ArrayList<>();
+        boolean stopped = false;
 
         String fileName = inputPath.getFileName().toString().toLowerCase();
 
@@ -502,6 +515,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             logger.error("Error processing the import input: " + e.getClass().getSimpleName());
             // the person importing must see that the import stopped before the end
             warnings.add("Error! The import stopped before all files were processed: " + e.getMessage());
+            stopped = true;
         } finally {
             // Check if any files were processed before creating import log
             if (logs.isEmpty()) {
@@ -515,7 +529,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
              * It gets offered as a download to the end user.
              */
             File importLog = makeImportLog(logs, logDirectory);
-            importResult = new ImportResult(warnings, logs, importLog.getPath());
+            importResult = new ImportResult(warnings, logs, importLog.getPath(), stopped);
         }
         return importResult;
     }
