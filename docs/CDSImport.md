@@ -68,7 +68,7 @@ java \
 |-----------|----------|-------------|
 | `--input <path>` | Yes | Path to a single `.xml` patient file, a `.zip` archive, or a directory of patient folders |
 | `--provider <no>` | Yes | Provider number of the user performing the import (e.g. `999`) |
-| `--program <id>` | No | Program ID to associate with imported patients. Default: `0` |
+| `--program <id>` | No | Program ID to associate with imported patients. Default: `0`. Needed to add files to patients who already exist; without it those files are skipped |
 | `--timeshift <days>` | No | Shift all appointment/note dates forward by N days. Default: `0` |
 | `--no-match-providers` | No | Flag. Disables matching imported providers by name to existing providers |
 | `--no-progress` | No | Flag. Does not report progress while importing |

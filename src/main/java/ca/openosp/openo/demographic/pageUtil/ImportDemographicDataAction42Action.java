@@ -1165,11 +1165,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         if (existingDemographicNo != null && existingDemographicNo > 0) {
-            // the admission lookup needs a real program; without one (the command line default "0")
-            // there is no admission to check, which is reported below as a missing admission
-            if (NumberUtils.toInt(programId, 0) > 0) {
-                admission = admissionManager.getCurrentAdmission(programId, existingDemographicNo);
+            // the admission lookup needs a real program; without one (the command line default "0") the file
+            // cannot be marked as imported, so adding it to the existing patient could duplicate data on a rerun
+            if (NumberUtils.toInt(programId, 0) <= 0) {
+                logger.warn("Patient already exists and no program was chosen. Skipping the import file.");
+                err_demo.add("Patient (Demographic no=" + existingDemographicNo + ") already exists. Skipping the import file: choose a program (--program) to add this file to the existing patient. " + xmlF.getName());
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
             }
+            admission = admissionManager.getCurrentAdmission(programId, existingDemographicNo);
 
             // if the admission is null. That's a problem. An admission record is mandatory. The current patient record
             // is corrupted.
