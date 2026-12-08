@@ -41,6 +41,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -650,7 +651,15 @@ public class ImportDemographicDataCli {
     private static boolean loadOscarProperties() {
         // The -Doscar_override_properties system property is the standard override mechanism.
         // If the user set it explicitly, OscarProperties already handles it — nothing to do.
-        if (System.getProperty("oscar_override_properties") != null) {
+        String override = System.getProperty("oscar_override_properties");
+        if (override != null) {
+            // OscarProperties only logs a file it cannot read and keeps the dev defaults, so check it here,
+            // looking it up the same way: classpath resource first, then file
+            if (OscarProperties.class.getResource(override) == null && !isReadableFile(override)) {
+                logger.error("oscar.properties given by -Doscar_override_properties cannot be read. "
+                        + "Refusing to run against the dev defaults (oscar_mcmaster.properties).");
+                return false;
+            }
             return true;
         }
         // Otherwise, look for oscar.properties on the classpath (e.g. from the config dir the
@@ -672,6 +681,14 @@ public class ImportDemographicDataCli {
             return true;
         } catch (IOException e) {
             logger.error("Could not load {}", url, e);
+            return false;
+        }
+    }
+
+    private static boolean isReadableFile(String path) {
+        try {
+            return Files.isRegularFile(Paths.get(path)) && Files.isReadable(Paths.get(path));
+        } catch (InvalidPathException e) {
             return false;
         }
     }
