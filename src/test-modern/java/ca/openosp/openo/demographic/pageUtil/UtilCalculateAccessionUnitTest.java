@@ -38,10 +38,24 @@ class UtilCalculateAccessionUnitTest extends OpenOUnitTestBase {
     }
 
     @Test
-    @DisplayName("should keep the first two parts when the number has two or four parts")
-    void shouldReturnFirstTwoParts_whenTwoOrFourParts() {
+    @DisplayName("should keep the whole number when it has no result suffix")
+    void shouldReturnInput_whenNoResultSuffix() {
         assertThat(Util.calculateAccessionFromFillerOrder("A-B")).isEqualTo("A-B");
-        assertThat(Util.calculateAccessionFromFillerOrder("A-B-C-D")).isEqualTo("A-B");
+        assertThat(Util.calculateAccessionFromFillerOrder("A-B-C-D")).isEqualTo("A-B-C-D");
+        assertThat(Util.calculateAccessionFromFillerOrder("A-B-C")).isEqualTo("A-B-C");
+    }
+
+    @Test
+    @DisplayName("should keep different reports apart when the last parts are long numbers")
+    void shouldKeepReportsApart_whenLastPartsAreLongNumbers() {
+        assertThat(Util.calculateAccessionFromFillerOrder("LAB-2026-001")).isEqualTo("LAB-2026-001");
+        assertThat(Util.calculateAccessionFromFillerOrder("LAB-2026-002")).isEqualTo("LAB-2026-002");
+    }
+
+    @Test
+    @DisplayName("should remove a two digit result suffix")
+    void shouldRemoveSuffix_whenTwoDigitParts() {
+        assertThat(Util.calculateAccessionFromFillerOrder("BC77C14-12-3")).isEqualTo("BC77C14");
     }
 
     @Test

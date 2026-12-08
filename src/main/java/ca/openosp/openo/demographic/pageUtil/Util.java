@@ -48,6 +48,8 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -1115,23 +1117,23 @@ public class Util {
     }
 
     /**
+     * Excelleris result suffix on a filler order number: "-<result>-<sub>", 1 or 2 digits each.
+     */
+    private static final Pattern RESULT_SUFFIX = Pattern.compile("^(.+)-\\d{1,2}-\\d{1,2}$");
+
+    /**
      * Works out the accession number from a lab filler order number.
-     * Examples: "A-1-1" gives "A", "A-B-C-1-1" gives "A-B-C", "A-B" gives "A-B", "A" gives "A".
+     * Only an Excelleris result suffix is removed, so different reports keep different numbers.
+     * Examples: "A-1-1" gives "A", "A-B-C-1-1" gives "A-B-C", "LAB-2026-001" and "A-B-C-D" stay unchanged.
      *
      * @param fillerOrderNumber String the filler order number, not null
      * @return String the accession number
      */
     public static String calculateAccessionFromFillerOrder(String fillerOrderNumber) {
-        String[] nums = fillerOrderNumber.split("-");
-        if (nums.length == 3) {
-            return nums[0];
-        } else if (nums.length == 5) {
-            return nums[0] + "-" + nums[1] + "-" + nums[2];
-        } else {
-            if (nums.length > 1)
-                return nums[0] + "-" + nums[1];
-            else
-                return fillerOrderNumber;
+        Matcher m = RESULT_SUFFIX.matcher(fillerOrderNumber);
+        if (m.matches()) {
+            return m.group(1);
         }
+        return fillerOrderNumber;
     }
 }
