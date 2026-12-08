@@ -1036,7 +1036,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     if (rel[j] == null) continue;
 
                     DemographicRelationship demoRel = new DemographicRelationship();
-                    demoRel.addDemographicRelationship(demographicNo, cDemoNo, rel[j], sdm.equals("true"), emc.equals("true"), contactNote, admProviderNo, facilityId);
+                    demoRel.addDemographicRelationship(patient.getDemographicNo().toString(), cDemoNo, rel[j], sdm.equals("true"), emc.equals("true"), contactNote, admProviderNo, facilityId);
 
                     //clear emc, sdm, contactNote after 1st save
                     emc = "";
