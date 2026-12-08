@@ -50,6 +50,7 @@ class DemographicDaoHinBirthDateIntegrationTest extends OpenODaoTestBase {
     private static final String HIN_MERGED = "9876500003";
     private static final String HIN_NO_STATUS = "9876500004";
     private static final String HIN_OTHER_DATE = "9876500005";
+    private static final String HIN_NO_LEADING_ZERO = "9876500006";
 
     @Autowired
     private DemographicDao demographicDao;
@@ -106,6 +107,16 @@ class DemographicDaoHinBirthDateIntegrationTest extends OpenODaoTestBase {
         Integer result = demographicDao.getUniqueDemographicNoByHinAndBirthDate(HIN_OTHER_DATE, "1980", "07", "06");
 
         assertThat(result).isNull();
+    }
+
+    @Test
+    @DisplayName("should match a record stored without leading zeros in the month and day")
+    void shouldReturnDemographicNo_whenStoredWithoutLeadingZeros() {
+        Demographic demographic = saveDemographic(HIN_NO_LEADING_ZERO, "1980", "7", "5", "AC");
+
+        Integer result = demographicDao.getUniqueDemographicNoByHinAndBirthDate(HIN_NO_LEADING_ZERO, "1980", "07", "05");
+
+        assertThat(result).isEqualTo(demographic.getDemographicNo());
     }
 
     private Demographic saveDemographic(String hin, String year, String month, String day, String patientStatus) {

@@ -118,8 +118,8 @@ public interface DemographicDao {
      *
      * @param hin String the health number
      * @param yearOfBirth String the 4 digit year of birth
-     * @param monthOfBirth String the 2 character month of birth
-     * @param dateOfBirth String the 2 character day of birth
+     * @param monthOfBirth String the 2 character month of birth; a record holding it without the leading zero also matches
+     * @param dateOfBirth String the 2 character day of birth; a record holding it without the leading zero also matches
      * @return Integer the demographic number of the matching record (the most recently updated
      *         one when several match), or null when there is no match.
      */
