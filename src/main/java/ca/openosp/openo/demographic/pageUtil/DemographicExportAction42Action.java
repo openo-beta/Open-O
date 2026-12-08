@@ -35,6 +35,7 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -47,8 +48,10 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,10 +62,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -237,6 +242,11 @@ public class DemographicExportAction42Action extends ActionSupport {
     static final LabManager labManager = SpringUtils.getBean(LabManager.class);
 
     static String[] cppIssues = {"MedHistory", "OMeds", "SocHistory", "FamHistory", "Reminders", "Concerns", "RiskFactors"};
+    // the export category checkboxes of the export page
+    static final String[] EXPORT_CATEGORIES = {"exPersonalHistory", "exFamilyHistory", "exPastHealth", "exProblemList",
+            "exRiskFactors", "exAllergiesAndAdverseReactions", "exMedicationsAndTreatments", "exImmunizations",
+            "exLaboratoryResults", "exAppointments", "exClinicalNotes", "exReportsReceived", "exAlertsAndSpecialNeeds",
+            "exCareElements"};
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -362,60 +372,7 @@ public class DemographicExportAction42Action extends ActionSupport {
              * Code written under deadline pressure. Please help clean.
              */
             case PDF:
-                exportError = new ArrayList<String>();
-                if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
-                    logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
-                } else {
-                    for (String demoNo : list) {
-                        if (StringUtils.empty(demoNo)) {
-                            exportError.add("Error! No Demographic Number");
-                            continue;
-                        }
-                        Demographic demographic;
-                        try {
-                            demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
-                        } catch (PatientDirectiveException e) {
-                            exportError.add("Unable to export patient " + demoNo + " due to Patient Directive");
-                            continue;
-                        }
-                        if (demographic == null) {
-                            exportError.add("Error! No Demographic found for " + demoNo);
-                            continue;
-                        }
-
-                        // patient folder
-                        // create patient folder lastname_firstname_hin_dob_demographicNo
-                        String patientFolderName = demographic.getLastName() + "_" +
-                                demographic.getFirstName() + "_" +
-                                demographic.getHin() + "_" +
-                                demographic.getFormattedDob() + "_" +
-                                demographic.getDemographicNo();
-                        // characters not allowed in Windows or Linux file names become "-"
-                        patientFolderName = patientFolderName.replaceAll("[/\\\\:*?\"<>|]", "-");
-                        Path patientFolderPath;
-                        try {
-                            patientFolderPath = PathValidationUtils.validatePath(patientFolderName, new File(tmpDir)).toPath();
-                        } catch (SecurityException e) {
-                            exportError.add("Error! No valid folder name for Patient " + demoNo);
-                            continue;
-                        }
-                        try {
-                            Files.createDirectories(patientFolderPath);
-                        } catch (IOException e) {
-                            // the folder path holds the patient's name and health number, so only the patient number and the error type are logged
-                            logger.error("Failed to create the PDF export folder for patient " + demoNo + ": " + e.getClass().getSimpleName());
-                            exportError.add("Error! Could not create the export folder for Patient " + demoNo);
-                            continue;
-                        }
-
-                        echartToPDF(loggedInInfo, demographic, patientFolderPath);
-                        eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo));
-                        consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo));
-                        formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo));
-                        copyPDFDocuments(loggedInInfo, demographic, patientFolderPath);
-                        labsToPDF(loggedInInfo, demographic, patientFolderPath);
-                    }
-                }
+                ffwd = exportPdf(loggedInInfo, list, tmpDir, setName, providerNoMRP);
                 break;
 
             case CMS4:
@@ -2628,54 +2585,14 @@ public class DemographicExportAction42Action extends ActionSupport {
                     dirs.addAll(separateDirs);
 
                     //zip all export files
-                    String zipName = files.get(0).getName().replace(".xml", ".zip");
-                    if (setName != null && !setName.isEmpty() && !setName.equals("-1"))
-                        zipName = "export_" + setName.replace(" ", "") + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
-                    if (providerNoMRP != null && !providerNoMRP.isEmpty() && !providerNoMRP.equals("-1")) {
-                        String name = getProviderName(loggedInInfo, providerNoMRP);
-                        zipName = "export_" + name + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
-                    }
 //
 //	if (setName!=null) zipName = "export_"+setName.replace(" ","")+"_"+UtilDateUtilities.getToday("yyyyMMddHHmmss")+".pgp";
-                    // Sanitize zipName to prevent path traversal
-                    zipName = MiscUtils.sanitizeFileName(zipName);
+                    String zipName = exportZipName(loggedInInfo, files.get(0).getName().replace(".xml", ".zip"), setName, providerNoMRP);
                     if (!Util.zipFiles(files, dirs, zipName, tmpDir)) {
                         logger.debug("Error! Failed to zip export files");
                     }
 
-                    if (pgpReady.equals("Yes")) {
-                        //PGP encrypt zip file
-                        PGPEncrypt pgp = new PGPEncrypt();
-                        if (pgp.encrypt(zipName, tmpDir)) {
-
-                            // Set success cookie before download so JS knows export completed
-                            setExportStatusCookie(response, "success");
-                            Util.downloadFile(zipName + ".pgp", tmpDir, response);
-                            Util.cleanFile(zipName + ".pgp", tmpDir);
-                            ffwd = "success";
-
-                        } else {
-                            setExportStatusCookie(response, "error");
-                            request.getSession().setAttribute("pgp_ready", "No");
-                            ffwd = "fail";
-                        }
-                    } else {
-
-                        if (!"true".equals(OscarProperties.getInstance().getProperty("demographic.export.encryptedOnly", "false"))) {
-                            logger.info("Warning: PGP Encryption NOT available - unencrypted file exported!");
-
-                            // Set success cookie before download so JS knows export completed
-                            setExportStatusCookie(response, "success");
-                            Util.downloadFile(zipName, tmpDir, response);
-                            ffwd = "success";
-                        } else {
-                            setExportStatusCookie(response, "error");
-                            request.getSession().setAttribute("pgp_ready", "No");
-                            ffwd = "fail";
-                        }
-
-
-                    }
+                    ffwd = encryptAndDownload(zipName, tmpDir);
 
                     // Sharing Center functionality removed
 
@@ -3622,6 +3539,329 @@ public class DemographicExportAction42Action extends ActionSupport {
     }
 
     /**
+     * One part of a patient's PDF export, such as the chart or the labs.
+     */
+    interface PdfExportPart {
+        void export() throws Exception;
+    }
+
+    /**
+     * Exports the given patients as PDF files, then zips, encrypts and downloads them like the XML export.
+     * The export folder holds patient PDFs, so it is deleted afterwards even when the export stops on an error.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param list List<String> the numbers of the patients to export
+     * @param tmpDir String the export folder, created and deleted here
+     * @param setName String the exported patient set, or empty
+     * @param providerNoMRP String the provider whose patients are exported, or empty
+     * @return String the struts result: "success" when the zip was downloaded, else "fail"
+     * @throws Exception if the export folder cannot be checked
+     */
+    String exportPdf(LoggedInInfo loggedInInfo, List<String> list, String tmpDir, String setName, String providerNoMRP) throws Exception {
+        try {
+            return writePdfExport(loggedInInfo, list, tmpDir, setName, providerNoMRP);
+        } finally {
+            deleteExportFolder(tmpDir);
+        }
+    }
+
+    /**
+     * Writes the PDF files of the given patients into the export folder, one folder per patient, then zips,
+     * encrypts and downloads them.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param list List<String> the numbers of the patients to export
+     * @param tmpDir String the export folder, created here
+     * @param setName String the exported patient set, or empty
+     * @param providerNoMRP String the provider whose patients are exported, or empty
+     * @return String the struts result: "success" when the zip was downloaded, else "fail"
+     * @throws Exception if the export folder cannot be checked
+     */
+    private String writePdfExport(LoggedInInfo loggedInInfo, List<String> list, String tmpDir, String setName, String providerNoMRP) throws Exception {
+        String ffwd = "fail";
+        exportError = new ArrayList<String>();
+        if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
+            logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
+            setExportStatusCookie(response, "error");
+        } else {
+            Set<String> ticked = new HashSet<String>();
+            for (String category : EXPORT_CATEGORIES) {
+                if (WebUtils.isChecked(request, category)) ticked.add(category);
+            }
+            // names the zip after the first exported patient, like the XML export
+            String firstPatientFile = null;
+            for (String demoNo : list) {
+                if (isSessionEnded()) return stopExportOnEndedSession();
+                if (StringUtils.empty(demoNo)) {
+                    exportError.add("Error! No Demographic Number");
+                    continue;
+                }
+                Demographic demographic;
+                try {
+                    demographic = demographicManager.getDemographic(loggedInInfo, demoNo);
+                } catch (PatientDirectiveException e) {
+                    exportError.add("Unable to export patient " + demoNo + " due to Patient Directive");
+                    continue;
+                }
+                if (demographic == null) {
+                    exportError.add("Error! No Demographic found for " + demoNo);
+                    continue;
+                }
+                if ("Contact-only".equals(demographic.getPatientStatus())) continue;
+
+                // patient folder
+                // create patient folder lastname_firstname_hin_dob_demographicNo
+                String patientFolderName = demographic.getLastName() + "_" +
+                        demographic.getFirstName() + "_" +
+                        demographic.getHin() + "_" +
+                        demographic.getFormattedDob() + "_" +
+                        demographic.getDemographicNo();
+                // characters not allowed in Windows or Linux file names become "-"
+                patientFolderName = patientFolderName.replaceAll("[/\\\\:*?\"<>|]", "-");
+                Path patientFolderPath;
+                try {
+                    patientFolderPath = PathValidationUtils.validatePath(patientFolderName, new File(tmpDir)).toPath();
+                } catch (SecurityException e) {
+                    exportError.add("Error! No valid folder name for Patient " + demoNo);
+                    continue;
+                }
+                try {
+                    Files.createDirectories(patientFolderPath);
+                } catch (IOException e) {
+                    // the folder path holds the patient's name and health number, so only the patient number and the error type are logged
+                    logger.error("Failed to create the PDF export folder for patient " + demoNo + ": " + e.getClass().getSimpleName());
+                    exportError.add("Error! Could not create the export folder for Patient " + demoNo);
+                    continue;
+                }
+
+                if (firstPatientFile == null) {
+                    firstPatientFile = demographic.getFirstName() + "_" + demographic.getLastName() + "_" + demoNo + "_"
+                            + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
+                }
+
+                // one part that fails is noted in the export log, the rest of the patient is still exported
+                exportPdfPart(demoNo, "chart", () -> echartToPDF(loggedInInfo, demographic, patientFolderPath, ticked));
+                if (ticked.contains("exReportsReceived")) {
+                    exportPdfPart(demoNo, "eForms", () -> eformToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "eforms", demoNo)));
+                    exportPdfPart(demoNo, "consultation requests", () -> consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo)));
+                    exportPdfPart(demoNo, "forms", () -> formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo)));
+                    exportPdfPart(demoNo, "documents", () -> copyPDFDocuments(loggedInInfo, demographic, patientFolderPath));
+                }
+                if (ticked.contains("exLaboratoryResults")) {
+                    exportPdfPart(demoNo, "labs", () -> labsToPDF(loggedInInfo, demographic, patientFolderPath));
+                }
+            }
+
+            // the last patient's consult and form PDFs also need the session
+            if (isSessionEnded()) return stopExportOnEndedSession();
+            if (firstPatientFile == null) {
+                logger.warn("PDF export: no patient was exported");
+                setExportStatusCookie(response, "error");
+            } else {
+                try {
+                    ffwd = zipAndDownloadPdfExport(loggedInInfo, tmpDir, firstPatientFile, setName, providerNoMRP);
+                } catch (Exception e) {
+                    logger.error("Could not zip the PDF export: " + e.getClass().getSimpleName());
+                    setExportStatusCookie(response, "error");
+                }
+            }
+        }
+        return ffwd;
+    }
+
+    /**
+     * Tells whether the user's session has ended, for example because the same user logged in somewhere else.
+     * Consult request and form PDFs are printed with the session's user, so without the session they fail.
+     *
+     * @return boolean true when the request has no session or no logged in user any more
+     */
+    boolean isSessionEnded() {
+        HttpSession session = request.getSession(false);
+        return session == null || LoggedInInfo.getLoggedInInfoFromSession(session) == null;
+    }
+
+    /**
+     * Stops the PDF export when the user's session has ended, so the user does not get a zip that looks complete
+     * but misses the consult request and form PDFs.
+     *
+     * @return String the struts result "fail"
+     */
+    private String stopExportOnEndedSession() {
+        logger.warn("PDF export stopped: the user's session ended during the export");
+        setExportStatusCookie(response, "error");
+        return "fail";
+    }
+
+    /**
+     * Runs one part of a patient's PDF export. A part that fails, for example because the user may not read labs,
+     * is noted in the export log and the rest of the patient is still exported.
+     *
+     * @param demoNo String the patient number
+     * @param name String the name of the part for the export log, such as "labs"
+     * @param part PdfExportPart the part to export
+     */
+    void exportPdfPart(String demoNo, String name, PdfExportPart part) {
+        try {
+            part.export();
+        } catch (Exception e) {
+            // the exception message can hold the patient's name or health number, so only its type is logged
+            logger.error("Could not export the " + name + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
+            exportError.add("Error! The " + name + " of Patient " + demoNo + " could not be exported");
+        }
+    }
+
+    /**
+     * Zips the PDF export folder with its subfolders and an ExportEvent.log, then encrypts and downloads the zip
+     * like the XML export.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param tmpDir String the export folder
+     * @param firstPatientFile String the file name of the first exported patient, used to name the zip
+     * @param setName String the exported patient set, or empty
+     * @param providerNoMRP String the provider whose patients are exported, or empty
+     * @return String the struts result: "success" when the zip was downloaded, else "fail"
+     * @throws Exception if the export files cannot be listed or zipped
+     */
+    String zipAndDownloadPdfExport(LoggedInInfo loggedInInfo, String tmpDir, String firstPatientFile, String setName, String providerNoMRP) throws Exception {
+        writePdfExportLog(new File(tmpDir));
+
+        // each file keeps its folder inside the zip, so the patient folders and their subfolders stay as they are
+        ArrayList<File> files = new ArrayList<File>();
+        ArrayList<String> dirs = new ArrayList<String>();
+        Path root = Paths.get(tmpDir);
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.filter(Files::isRegularFile).sorted().forEach(path -> {
+                files.add(path.toFile());
+                dirs.add(root.relativize(path.getParent()).toString().replace(File.separatorChar, '/'));
+            });
+        }
+
+        String zipName = exportZipName(loggedInInfo, firstPatientFile + "_pdf.zip", setName, providerNoMRP);
+        if (!Util.zipFiles(files, dirs, zipName, tmpDir)) {
+            logger.error("Error! Failed to zip the PDF export files");
+            setExportStatusCookie(response, "error");
+            return "fail";
+        }
+        return encryptAndDownload(zipName, tmpDir);
+    }
+
+    /**
+     * Writes ExportEvent.log with the errors and notes of the PDF export into the given folder.
+     *
+     * @param dir File the export folder
+     * @throws IOException if the log cannot be written
+     */
+    void writePdfExportLog(File dir) throws IOException {
+        List<String> lines = new ArrayList<String>();
+        lines.add("PDF export");
+        lines.add("");
+        lines.add("Errors/Notes");
+        lines.add("------------");
+        if (exportError.isEmpty()) {
+            lines.add("None");
+        } else {
+            lines.addAll(exportError);
+        }
+        Files.write(new File(dir, "ExportEvent.log").toPath(), lines, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Deletes the export folder with everything in it.
+     *
+     * @param tmpDir String the export folder, inside TMP_DIR
+     */
+    void deleteExportFolder(String tmpDir) {
+        File folder = new File(tmpDir);
+        if (!folder.exists()) return;
+        try {
+            PathValidationUtils.validateExistingPath(folder, new File(oscarProperties.getProperty("TMP_DIR")));
+        } catch (SecurityException e) {
+            logger.error("Export folder is outside TMP_DIR, not deleted");
+            return;
+        }
+        // deepest first, so each folder is empty when it is deleted
+        try (Stream<Path> paths = Files.walk(folder.toPath())) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.delete(path);
+                } catch (IOException e) {
+                    logger.error("Could not delete an export file: " + e.getClass().getSimpleName());
+                }
+            });
+        } catch (IOException e) {
+            logger.error("Could not list the export folder for deletion: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Encrypts the export zip with PGP and downloads it. Without PGP the zip is downloaded unencrypted only when
+     * demographic.export.encryptedOnly is not true. Sets the export status cookie the export page waits for.
+     *
+     * @param zipName String the zip file name in the export folder
+     * @param tmpDir String the export folder
+     * @return String the struts result: "success" when the file was downloaded, else "fail"
+     * @throws Exception if the PGP encryption fails to run
+     */
+    private String encryptAndDownload(String zipName, String tmpDir) throws Exception {
+        String ffwd;
+        if (pgpReady.equals("Yes")) {
+            //PGP encrypt zip file
+            PGPEncrypt pgp = new PGPEncrypt();
+            if (pgp.encrypt(zipName, tmpDir)) {
+
+                // Set success cookie before download so JS knows export completed
+                setExportStatusCookie(response, "success");
+                Util.downloadFile(zipName + ".pgp", tmpDir, response);
+                Util.cleanFile(zipName + ".pgp", tmpDir);
+                ffwd = "success";
+
+            } else {
+                setExportStatusCookie(response, "error");
+                request.getSession().setAttribute("pgp_ready", "No");
+                ffwd = "fail";
+            }
+        } else {
+
+            if (!"true".equals(OscarProperties.getInstance().getProperty("demographic.export.encryptedOnly", "false"))) {
+                logger.info("Warning: PGP Encryption NOT available - unencrypted file exported!");
+
+                // Set success cookie before download so JS knows export completed
+                setExportStatusCookie(response, "success");
+                Util.downloadFile(zipName, tmpDir, response);
+                ffwd = "success";
+            } else {
+                setExportStatusCookie(response, "error");
+                request.getSession().setAttribute("pgp_ready", "No");
+                ffwd = "fail";
+            }
+
+
+        }
+        return ffwd;
+    }
+
+    /**
+     * Names the export zip: after the patient set or the provider when one of them is exported, else the given name.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param defaultName String the zip name when neither a set nor a provider is exported
+     * @param setName String the exported patient set, or empty
+     * @param providerNoMRP String the provider whose patients are exported, or empty
+     * @return String the zip file name, safe to use as a file name
+     */
+    private String exportZipName(LoggedInInfo loggedInInfo, String defaultName, String setName, String providerNoMRP) {
+        String zipName = defaultName;
+        if (setName != null && !setName.isEmpty() && !setName.equals("-1"))
+            zipName = "export_" + setName.replace(" ", "") + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
+        if (providerNoMRP != null && !providerNoMRP.isEmpty() && !providerNoMRP.equals("-1")) {
+            String name = getProviderName(loggedInInfo, providerNoMRP);
+            zipName = "export_" + name + "_" + UtilDateUtilities.getToday("yyyyMMddHHmmss") + ".zip";
+        }
+        // Sanitize zipName to prevent path traversal
+        return MiscUtils.sanitizeFileName(zipName);
+    }
+
+    /**
      * Creates a folder inside the patient's PDF export folder, if it does not exist yet.
      *
      * @param patientFolderPath Path the patient's PDF export folder
@@ -3644,15 +3884,17 @@ public class DemographicExportAction42Action extends ActionSupport {
     }
 
     /**
-     * Prints the patient's chart (master record, appointments, CPP, allergies, medications, preventions, ticklers,
-     * disease registry, admissions, issues and notes) to &lt;demographicNo&gt;_echart.pdf in the patient folder.
+     * Prints the patient's chart to &lt;demographicNo&gt;_echart.pdf in the patient folder: the master record, then
+     * each section whose export category is ticked (appointments, CPP, allergies, medications, preventions, disease
+     * registry, notes), and the ticklers, admissions and issues, which have no export category.
      *
      * @param loggedInInfo LoggedInInfo the user running the export
      * @param demographic Demographic the patient
      * @param patientFolderPath Path the patient's PDF export folder
+     * @param ticked Set&lt;String&gt; the names of the ticked export category checkboxes, such as "exAppointments"
      * @throws IOException if the PDF cannot be written
      */
-    private void echartToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath) throws IOException {
+    private void echartToPDF(LoggedInInfo loggedInInfo, Demographic demographic, Path patientFolderPath, Set<String> ticked) throws IOException {
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             OscarChartPrinter printer = new OscarChartPrinter(demographic, baos);
             int demographicNumber = demographic.getDemographicNo();
@@ -3660,38 +3902,42 @@ public class DemographicExportAction42Action extends ActionSupport {
             printer.printDocHeaderFooter();
 
             printer.printMasterRecord();
-            printer.printAppointmentHistory();
+            if (ticked.contains("exAppointments")) printer.printAppointmentHistory();
             printer.setNewPage(true);
 
-            printCppItem(loggedInInfo, printer, "Social History", "SocHistory", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Medical History", "MedHistory", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Ongoing Concerns", "Concerns", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Reminders", "Reminders", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Family History", "FamHistory", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Risk Factors", "RiskFactors", demographicNumber);
-            printCppItem(loggedInInfo, printer, "Other Medications", "OMeds", demographicNumber);
+            if (ticked.contains("exPersonalHistory")) printCppItem(loggedInInfo, printer, "Social History", "SocHistory", demographicNumber);
+            if (ticked.contains("exPastHealth")) printCppItem(loggedInInfo, printer, "Medical History", "MedHistory", demographicNumber);
+            if (ticked.contains("exProblemList")) printCppItem(loggedInInfo, printer, "Ongoing Concerns", "Concerns", demographicNumber);
+            if (ticked.contains("exAlertsAndSpecialNeeds")) printCppItem(loggedInInfo, printer, "Reminders", "Reminders", demographicNumber);
+            if (ticked.contains("exFamilyHistory")) printCppItem(loggedInInfo, printer, "Family History", "FamHistory", demographicNumber);
+            if (ticked.contains("exRiskFactors")) printCppItem(loggedInInfo, printer, "Risk Factors", "RiskFactors", demographicNumber);
+            if (ticked.contains("exMedicationsAndTreatments")) printCppItem(loggedInInfo, printer, "Other Medications", "OMeds", demographicNumber);
             printer.setNewPage(true);
 
-            List<Allergy> allergies = allergyManager.getActiveAllergies(loggedInInfo, demographic.getDemographicNo());
-            if (!allergies.isEmpty()) {
-                printer.printAllergies(allergies);
+            if (ticked.contains("exAllergiesAndAdverseReactions")) {
+                List<Allergy> allergies = allergyManager.getActiveAllergies(loggedInInfo, demographic.getDemographicNo());
+                if (!allergies.isEmpty()) {
+                    printer.printAllergies(allergies);
+                }
             }
-            printer.printRx(loggedInInfo, String.valueOf(demographicNumber));
+            if (ticked.contains("exMedicationsAndTreatments")) printer.printRx(loggedInInfo, String.valueOf(demographicNumber));
 
-            printer.printPreventions();
+            if (ticked.contains("exImmunizations")) printer.printPreventions();
             printer.printTicklers(loggedInInfo);
-            printer.printDiseaseRegistry();
+            if (ticked.contains("exProblemList")) printer.printDiseaseRegistry();
 
             printer.printCurrentAdmissions();
             printer.printPastAdmissions();
 
             printer.printCurrentIssues();
 
-            List<CaseManagementNote> notes = cmm.getNotes(demographicNumber + "");
-            notes = filterOutCpp(notes);
-            if (!notes.isEmpty()) {
-                printer.addSectionHeading("Encounter Notes");
-                printer.printNotes(notes, true);
+            if (ticked.contains("exClinicalNotes")) {
+                List<CaseManagementNote> notes = cmm.getNotes(demographicNumber + "");
+                notes = filterOutCpp(notes);
+                if (!notes.isEmpty()) {
+                    printer.addSectionHeading("Encounter Notes");
+                    printer.printNotes(notes, true);
+                }
             }
             printer.finish();
 

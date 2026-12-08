@@ -134,6 +134,11 @@
             }
 
             function checkValidOptions() {
+                // The single-patient page has no patient set or provider list
+                if (!document.getElementById("patientSet")) {
+                    return true;
+                }
+
                 var pt = document.getElementById("patientSet").value;
                 var pn = document.getElementById("providerNo").value;
 
@@ -196,8 +201,6 @@
             }
 
             let exportCheckInterval = null;
-            let exportStartTime = null;
-            const MAX_EXPORT_WAIT_MS = 300000; // 5 minutes timeout
 
             /**
              * Clears the export status cookie.
@@ -231,7 +234,6 @@
                 }
 
                 // Start polling for the status cookie set by the server
-                exportStartTime = Date.now();
                 exportCheckInterval = setInterval(checkExportStatus, 500);
 
                 return true;
@@ -242,15 +244,6 @@
              * The server sets this cookie right before starting the file download.
              */
             function checkExportStatus() {
-                // Timeout check to prevent infinite polling
-                if (Date.now() - exportStartTime > MAX_EXPORT_WAIT_MS) {
-                    clearInterval(exportCheckInterval);
-                    exportCheckInterval = null;
-                    document.getElementById('exportLoadingOverlay').style.display = 'none';
-                    document.getElementById('exportErrorMessage').style.display = 'block';
-                    return;
-                }
-
                 const status = getCookie('exportStatus');
 
                 if (status === 'success') {
@@ -267,6 +260,23 @@
                     clearExportStatusCookie();
                 }
                 // If no cookie yet, keep polling
+            }
+
+            /**
+             * Shows the error when the export answers with a page instead of a download.
+             * A download does not load the hidden iframe; a server error page does.
+             */
+            function handleExportFrameLoad() {
+                if (!exportCheckInterval) {
+                    return;
+                }
+                checkExportStatus();
+                if (exportCheckInterval) {
+                    clearInterval(exportCheckInterval);
+                    exportCheckInterval = null;
+                    document.getElementById('exportLoadingOverlay').style.display = 'none';
+                    document.getElementById('exportErrorMessage').style.display = 'block';
+                }
             }
 
             /**
@@ -302,7 +312,6 @@
                 }
 
                 // Start polling for the status cookie
-                exportStartTime = Date.now();
                 exportCheckInterval = setInterval(checkExportStatus, 500);
 
                 // Submit the form
@@ -364,7 +373,7 @@
 
     <body>
     <!-- Hidden iframe for form submission -->
-    <iframe id="exportDownloadFrame" name="exportDownloadFrame" style="display:none;"></iframe>
+    <iframe id="exportDownloadFrame" name="exportDownloadFrame" style="display:none;" onload="handleExportFrameLoad()"></iframe>
 
     <%
         if (!userRole.toLowerCase().contains("admin")) { %>
@@ -470,8 +479,6 @@
                     <option
                             value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.CMS4)).toString()))%>">EMR DM 5.0</option>
 <%--                    <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.E2E)).toString()))%>">E2E</option>--%>
-                    <%-- TODO: the PDF export is not complete yet. It writes the PDFs to the server
-                         export folder only: no zip, no encryption, no download and no clean-up. --%>
                     <option value="<%=Encode.forHtmlAttribute(String.valueOf((new Integer(DemographicExportAction42Action.PDF)).toString()))%>">PDF</option>
                 </select>
 
