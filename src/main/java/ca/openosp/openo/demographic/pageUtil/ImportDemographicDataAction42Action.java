@@ -1161,12 +1161,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
              * Cross-check with the unique import id to confirm it's a pre-existing import.
              * Then skip it - otherwise a horrible duplication will occur.
              */
-            String uniqueImportFileId = org.apache.commons.lang3.StringUtils.substringBetween(admission.getAdmissionNotes(), "<uniqueImportFileId>", "</uniqueImportFileId>");
-            if (uniqueImportFileId == null) {
-                uniqueImportFileId = "";
-            }
+            // the notes hold one id tag per imported file, so look for this file's tag anywhere in them
+            String admissionNotes = StringUtils.noNull(admission.getAdmissionNotes());
             if (admission.isAdmissionFromTransfer() &&
-                    (uniqueImportFileId.equals(uniqueSourceFileId))) {
+                    admissionNotes.contains("<uniqueImportFileId>" + uniqueSourceFileId + "</uniqueImportFileId>")) {
                 logger.warn("Warning! Patient already exists from a previous import attempt. Skipping the import file.");
                 err_demo.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists from previous import attempt! Confirm Admission records. Skipping import file " + xmlF.getName());
                 return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
