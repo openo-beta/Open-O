@@ -799,7 +799,19 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      * Process a single patient XML / CDS / CMS file import and add to OSCAR's database.
      */
     private void processXmlFile(LoggedInInfo loggedInInfo, Path xmlFile, ArrayList<String> warnings, ArrayList<String[]> logs, HttpServletRequest request, int timeshiftInDays, List<Provider> students, int courseId) throws Exception {
-        String[] logResult = importXML(loggedInInfo, xmlFile.toString(), warnings, request, timeshiftInDays, students, courseId, false);
+        String[] logResult;
+        try {
+            logResult = importXML(loggedInInfo, xmlFile.toString(), warnings, request, timeshiftInDays, students, courseId, false);
+        } catch (Exception e) {
+            // the chart is already saved when the import stops part way through a patient, so list it in the import log
+            if (entries.get(PATIENTID + importNo) != null) {
+                importNo++;
+                logs.add(new String[]{"Import stopped while importing this patient; only part of the data was saved"});
+            }
+            demographic = null;
+            demographicNo = null;
+            throw e;
+        }
         importNo++;
         demographic = null;
         demographicNo = null;
