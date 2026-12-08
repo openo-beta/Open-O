@@ -4162,6 +4162,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             String dataValue = dataElement.getContent();
             if ("date".equalsIgnoreCase(dataType) && dataValue != null && !dataValue.isEmpty()) {
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+                // an impossible date such as 2025-02-30 is refused instead of rolled over into March
+                sdf.setLenient(false);
                 try {
                     date = sdf.parse(dataValue);
                 } catch (ParseException e) {
