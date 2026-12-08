@@ -252,14 +252,34 @@
                     document.getElementById('exportLoadingOverlay').style.display = 'none';
                     document.getElementById('exportSuccessMessage').style.display = 'block';
                     clearExportStatusCookie();
-                } else if (status === 'error') {
+                } else if (status !== null && status.indexOf('error') === 0) {
                     clearInterval(exportCheckInterval);
                     exportCheckInterval = null;
-                    document.getElementById('exportLoadingOverlay').style.display = 'none';
-                    document.getElementById('exportErrorMessage').style.display = 'block';
+                    showExportError(status);
                     clearExportStatusCookie();
                 }
                 // If no cookie yet, keep polling
+            }
+
+            /**
+             * Shows the error message for the reason the server gave, such as "error_no_pgp".
+             * A reason the page does not know shows the general message.
+             */
+            function showExportError(reason) {
+                document.getElementById('exportLoadingOverlay').style.display = 'none';
+                const reasons = document.querySelectorAll('#exportErrorMessage .export-error-reason');
+                let shown = null;
+                for (let i = 0; i < reasons.length; i++) {
+                    reasons[i].style.display = 'none';
+                    if (reasons[i].getAttribute('data-reason') === reason) {
+                        shown = reasons[i];
+                    }
+                }
+                if (!shown) {
+                    shown = document.querySelector('#exportErrorMessage .export-error-reason[data-reason="error"]');
+                }
+                shown.style.display = 'block';
+                document.getElementById('exportErrorMessage').style.display = 'block';
             }
 
             /**
@@ -274,8 +294,7 @@
                 if (exportCheckInterval) {
                     clearInterval(exportCheckInterval);
                     exportCheckInterval = null;
-                    document.getElementById('exportLoadingOverlay').style.display = 'none';
-                    document.getElementById('exportErrorMessage').style.display = 'block';
+                    showExportError('error_server');
                 }
             }
 
@@ -419,8 +438,17 @@
 
             <!-- Error message shown if export fails -->
             <div id="exportErrorMessage" class="alert alert-error">
-                <fmt:setBundle basename="oscarResources"/><fmt:message key="demographic.demographicexport.exportError"/>
-                <br/><br/>
+                <fmt:setBundle basename="oscarResources"/>
+                <%-- one message per reason the server gives in the exportStatus cookie --%>
+                <div class="export-error-reason" data-reason="error"><fmt:message key="demographic.demographicexport.exportError"/></div>
+                <div class="export-error-reason" data-reason="error_no_pgp"><fmt:message key="demographic.demographicexport.exportErrorNoPgp"/></div>
+                <div class="export-error-reason" data-reason="error_encrypt"><fmt:message key="demographic.demographicexport.exportErrorEncrypt"/></div>
+                <div class="export-error-reason" data-reason="error_session"><fmt:message key="demographic.demographicexport.exportErrorSession"/></div>
+                <div class="export-error-reason" data-reason="error_no_patient"><fmt:message key="demographic.demographicexport.exportErrorNoPatient"/></div>
+                <div class="export-error-reason" data-reason="error_folder"><fmt:message key="demographic.demographicexport.exportErrorFolder"/></div>
+                <div class="export-error-reason" data-reason="error_zip"><fmt:message key="demographic.demographicexport.exportErrorZip"/></div>
+                <div class="export-error-reason" data-reason="error_server"><fmt:message key="demographic.demographicexport.exportErrorServer"/></div>
+                <br/>
                 <button type="button" class="btn" onclick="retryExport()"><fmt:setBundle basename="oscarResources"/><fmt:message key="demographic.demographicexport.retry"/></button>
             </div>
 

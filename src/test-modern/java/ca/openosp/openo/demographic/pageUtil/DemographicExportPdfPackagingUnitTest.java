@@ -137,7 +137,7 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         String result = action.zipAndDownloadPdfExport(null, exportDir.toString(), "John_Doe_1_15011980", "", "");
 
         assertThat(result).isEqualTo("fail");
-        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo("error");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_NO_PGP);
         assertThat(response.getContentAsByteArray()).isEmpty();
     }
 
@@ -208,7 +208,7 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         String result = action.exportPdf(null, Arrays.asList(""), tmpDir, "", "");
 
         assertThat(result).isEqualTo("fail");
-        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo("error");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_NO_PATIENT);
         assertThat(action.exportError).containsExactly("Error! No Demographic Number");
         assertThat(new File(tmpDir)).doesNotExist();
     }
@@ -223,12 +223,12 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         try {
             String result = action.exportPdf(null, Arrays.asList("1"), tmpDir, "", "");
 
-            assertThat(result).isEqualTo("fail");
+            assertThat(result).isEqualTo(DemographicExportAction42Action.NONE);
             verify(demographicManager, never()).getDemographic(any(), anyString());
         } finally {
             reset(demographicManager);
         }
-        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo("error");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_SESSION);
         assertThat(new File(tmpDir)).doesNotExist();
     }
 
@@ -254,13 +254,42 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         try {
             String result = action.exportPdf(null, Arrays.asList("1"), tmpDir, "", "");
 
-            assertThat(result).isEqualTo("fail");
+            assertThat(result).isEqualTo(DemographicExportAction42Action.NONE);
         } finally {
             reset(demographicManager);
         }
-        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo("error");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_SESSION);
         assertThat(response.getContentAsByteArray()).isEmpty();
         assertThat(response.getHeader("Content-Disposition")).isNull();
         assertThat(new File(tmpDir)).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("should name the encryption as the reason when PGP fails to encrypt the export")
+    void shouldSetEncryptReason_whenPgpFails() throws Exception {
+        String oldBin = properties.getProperty("PGP_BIN");
+        properties.setProperty("PGP_BIN", "/bin/false");
+        action.pgpReady = "Yes";
+
+        try {
+            String result = action.zipAndDownloadPdfExport(null, exportDir.toString(), "John_Doe_1_15011980", "", "");
+
+            assertThat(result).isEqualTo("fail");
+        } finally {
+            restore("PGP_BIN", oldBin);
+        }
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_ENCRYPT);
+        assertThat(response.getContentAsByteArray()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("should name the export folder as the reason when it cannot be created")
+    void shouldSetFolderReason_whenExportFolderCannotBeCreated() throws Exception {
+        String tmpDir = tmpRoot.resolve("missing").resolve("FolderXx").toString();
+
+        String result = action.exportPdf(null, Arrays.asList("1"), tmpDir, "", "");
+
+        assertThat(result).isEqualTo("fail");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_FOLDER);
     }
 }

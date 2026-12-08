@@ -243,6 +243,14 @@ public class DemographicExportAction42Action extends ActionSupport {
 
     static String[] cppIssues = {"MedHistory", "OMeds", "SocHistory", "FamHistory", "Reminders", "Concerns", "RiskFactors"};
     // the export category checkboxes of the export page
+    // values of the exportStatus cookie when the export fails; the export page shows a message for each
+    static final String EXPORT_ERROR_FOLDER = "error_folder";
+    static final String EXPORT_ERROR_NO_PATIENT = "error_no_patient";
+    static final String EXPORT_ERROR_ZIP = "error_zip";
+    static final String EXPORT_ERROR_SESSION = "error_session";
+    static final String EXPORT_ERROR_ENCRYPT = "error_encrypt";
+    static final String EXPORT_ERROR_NO_PGP = "error_no_pgp";
+
     static final String[] EXPORT_CATEGORIES = {"exPersonalHistory", "exFamilyHistory", "exPastHealth", "exProblemList",
             "exRiskFactors", "exAllergiesAndAdverseReactions", "exMedicationsAndTreatments", "exImmunizations",
             "exLaboratoryResults", "exAppointments", "exClinicalNotes", "exReportsReceived", "exAlertsAndSpecialNeeds",
@@ -378,6 +386,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             case CMS4:
                 if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
                     logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
+                    setExportStatusCookie(response, EXPORT_ERROR_FOLDER);
                 } else {
                     XmlOptions options = new XmlOptions();
                     options.put(XmlOptions.SAVE_PRETTY_PRINT);
@@ -3554,7 +3563,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @param tmpDir String the export folder, created and deleted here
      * @param setName String the exported patient set, or empty
      * @param providerNoMRP String the provider whose patients are exported, or empty
-     * @return String the struts result: "success" when the zip was downloaded, else "fail"
+     * @return String the struts result: "success" when the zip was downloaded, "none" when the user's session ended, else "fail"
      * @throws Exception if the export folder cannot be checked
      */
     String exportPdf(LoggedInInfo loggedInInfo, List<String> list, String tmpDir, String setName, String providerNoMRP) throws Exception {
@@ -3574,7 +3583,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      * @param tmpDir String the export folder, created here
      * @param setName String the exported patient set, or empty
      * @param providerNoMRP String the provider whose patients are exported, or empty
-     * @return String the struts result: "success" when the zip was downloaded, else "fail"
+     * @return String the struts result: "success" when the zip was downloaded, "none" when the user's session ended, else "fail"
      * @throws Exception if the export folder cannot be checked
      */
     private String writePdfExport(LoggedInInfo loggedInInfo, List<String> list, String tmpDir, String setName, String providerNoMRP) throws Exception {
@@ -3582,7 +3591,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         exportError = new ArrayList<String>();
         if (!new File(tmpDir).mkdir() || !Util.checkDir(tmpDir)) {
             logger.debug("Error! Cannot write to TMP_DIR - Check oscar.properties or dir permissions. (" + tmpDir + ")");
-            setExportStatusCookie(response, "error");
+            setExportStatusCookie(response, EXPORT_ERROR_FOLDER);
         } else {
             Set<String> ticked = new HashSet<String>();
             for (String category : EXPORT_CATEGORIES) {
@@ -3656,13 +3665,13 @@ public class DemographicExportAction42Action extends ActionSupport {
             if (isSessionEnded()) return stopExportOnEndedSession();
             if (firstPatientFile == null) {
                 logger.warn("PDF export: no patient was exported");
-                setExportStatusCookie(response, "error");
+                setExportStatusCookie(response, EXPORT_ERROR_NO_PATIENT);
             } else {
                 try {
                     ffwd = zipAndDownloadPdfExport(loggedInInfo, tmpDir, firstPatientFile, setName, providerNoMRP);
                 } catch (Exception e) {
                     logger.error("Could not zip the PDF export: " + e.getClass().getSimpleName());
-                    setExportStatusCookie(response, "error");
+                    setExportStatusCookie(response, EXPORT_ERROR_ZIP);
                 }
             }
         }
@@ -3682,14 +3691,15 @@ public class DemographicExportAction42Action extends ActionSupport {
 
     /**
      * Stops the PDF export when the user's session has ended, so the user does not get a zip that looks complete
-     * but misses the consult request and form PDFs.
+     * but misses the consult request and form PDFs. No page is sent back: without a session the export page
+     * would send the browser to the logout page, which deletes the cookie that tells the page why the export stopped.
      *
-     * @return String the struts result "fail"
+     * @return String the struts result NONE, which sends no page
      */
     private String stopExportOnEndedSession() {
         logger.warn("PDF export stopped: the user's session ended during the export");
-        setExportStatusCookie(response, "error");
-        return "fail";
+        setExportStatusCookie(response, EXPORT_ERROR_SESSION);
+        return NONE;
     }
 
     /**
@@ -3739,7 +3749,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         String zipName = exportZipName(loggedInInfo, firstPatientFile + "_pdf.zip", setName, providerNoMRP);
         if (!Util.zipFiles(files, dirs, zipName, tmpDir)) {
             logger.error("Error! Failed to zip the PDF export files");
-            setExportStatusCookie(response, "error");
+            setExportStatusCookie(response, EXPORT_ERROR_ZIP);
             return "fail";
         }
         return encryptAndDownload(zipName, tmpDir);
@@ -3816,7 +3826,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 ffwd = "success";
 
             } else {
-                setExportStatusCookie(response, "error");
+                setExportStatusCookie(response, EXPORT_ERROR_ENCRYPT);
                 request.getSession().setAttribute("pgp_ready", "No");
                 ffwd = "fail";
             }
@@ -3830,7 +3840,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 Util.downloadFile(zipName, tmpDir, response);
                 ffwd = "success";
             } else {
-                setExportStatusCookie(response, "error");
+                setExportStatusCookie(response, EXPORT_ERROR_NO_PGP);
                 request.getSession().setAttribute("pgp_ready", "No");
                 ffwd = "fail";
             }
@@ -4967,7 +4977,7 @@ public class DemographicExportAction42Action extends ActionSupport {
      * to ensure the cookie works in both development (HTTP) and production (HTTPS).</p>
      *
      * @param response the HTTP response to add the cookie to
-     * @param status the export status ("success" or "error")
+     * @param status the export status: "success", or one of the EXPORT_ERROR_ values naming why the export failed
      */
     private void setExportStatusCookie(HttpServletResponse response, String status) {
         Cookie cookie = new Cookie("exportStatus", status);
