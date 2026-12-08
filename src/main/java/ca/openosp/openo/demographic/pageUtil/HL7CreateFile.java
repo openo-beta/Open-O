@@ -88,8 +88,9 @@ public class HL7CreateFile {
     private static final SimpleDateFormat inputFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
     private static final SimpleDateFormat inputDateOnlyFormat = new SimpleDateFormat("yyyy-MM-dd");
     private static final SimpleDateFormat xmlTimezoneOffSetDateTime = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX");
-    private static final SimpleDateFormat fullDateTime = new SimpleDateFormat("yyyyMMddHHmmss");
-    private static final SimpleDateFormat fullDate = new SimpleDateFormat("yyyyMMdd");
+    // not shared between instances: SimpleDateFormat is not safe when two imports run at the same time
+    private final SimpleDateFormat fullDateTime = new SimpleDateFormat("yyyyMMddHHmmss");
+    private final SimpleDateFormat fullDate = new SimpleDateFormat("yyyyMMdd");
     private static final List<String> aliasForPathL7 = new ArrayList<>(
             Arrays.asList("TRANSFHA", "FHAM", "LIFELABS", "EXCELLERIS", "BCB", "VPP-BCC", "BCCA",
                     "SG", "CDC", "VPP-PHC", "VCH", "PATHL7", "VPP-CDC", "VPP-BCCA", "VPP-VCH", "PHC")
@@ -437,8 +438,10 @@ public class HL7CreateFile {
 
         // CML shows placer and filler numbers joined, so for CML the number stays in the placer field only
         // PATHL7 reads its accession number from the filler field
-        String fillerOrderNumber = "CML".equals(LAB_TYPE) ? "" : lab.getAccessionNumber();
-        return "ORC|RE|" + lab.getAccessionNumber() + "|" + fillerOrderNumber + "||" + testResultStatus + "||||||||||" + collectionDate;
+        // the accession number is optional in CDS; a missing one is written empty, not as "null"
+        String accession = StringUtils.noNull(lab.getAccessionNumber());
+        String fillerOrderNumber = "CML".equals(LAB_TYPE) ? "" : accession;
+        return "ORC|RE|" + accession + "|" + fillerOrderNumber + "||" + testResultStatus + "||||||||||" + collectionDate;
     }
 
     private String generatePID(Demographic demographic, LaboratoryResultsDocument.LaboratoryResults lab) {
@@ -450,7 +453,7 @@ public class HL7CreateFile {
             pid19 = "X" + healthCard;
         }
 
-        return "PID|1|" + StringUtils.noNull(demographic.getHin()) + "|" + lab.getAccessionNumber() + "|" + healthCard + "|" + demographic.getLastName() + "^" + demographic.getFirstName() + "||" + fullDate.format(demographic.getBirthDay().getTime()) + "|" + demographic.getSex() + "|||||" + demographicPhone + "|" + demographicPhone2 + "|||||" + pid19;
+        return "PID|1|" + StringUtils.noNull(demographic.getHin()) + "|" + StringUtils.noNull(lab.getAccessionNumber()) + "|" + healthCard + "|" + demographic.getLastName() + "^" + demographic.getFirstName() + "||" + fullDate.format(demographic.getBirthDay().getTime()) + "|" + demographic.getSex() + "|||||" + demographicPhone + "|" + demographicPhone2 + "|||||" + pid19;
     }
 
     private String generateZFR(LaboratoryResultsDocument.LaboratoryResults lab) {

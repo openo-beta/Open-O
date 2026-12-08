@@ -33,6 +33,14 @@ class ImportDemographicDataCleanNoteUnitTest {
     }
 
     @Test
+    @DisplayName("should remove the whole tag when a quoted attribute holds a greater than sign")
+    void shouldRemoveWholeTag_whenQuotedAttributeHoldsGreaterThan() {
+        String text = ImportDemographicDataAction42Action.cleanEncounterText("<p title=\"a > b\">Plan</p><span class='x>y'>BP < 140</span>");
+
+        assertThat(text).isEqualTo("Plan\nBP < 140");
+    }
+
+    @Test
     @DisplayName("should return an empty text when the note has only markup or nothing")
     void shouldReturnEmpty_whenNoteHasNoText() {
         assertThat(ImportDemographicDataAction42Action.cleanEncounterText(null)).isEmpty();

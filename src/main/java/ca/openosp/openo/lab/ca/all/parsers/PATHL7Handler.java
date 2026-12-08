@@ -926,7 +926,8 @@ public class PATHL7Handler implements MessageHandler {
     }
 
     public String getFillerOrderNumber() throws HL7Exception {
-        return msg.getRESPONSE().getORDER_OBSERVATION(0).getORC().getFillerOrderNumber().getEntityIdentifier().getValue();
+        // an empty field gives "" as before, not null
+        return getString(msg.getRESPONSE().getORDER_OBSERVATION(0).getORC().getFillerOrderNumber().getEntityIdentifier().getValue());
     }
 
     public String getEncounterId() {

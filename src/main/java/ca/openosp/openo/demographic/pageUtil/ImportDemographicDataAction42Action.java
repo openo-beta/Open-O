@@ -165,12 +165,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final String REPORTBINARY = "Binary";
     private static final String REPORTTEXT = "Text";
     private static final String RISKFACTOR = "Risk";
-    // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag
-    private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b[^<>]*>";
-    // a medication duration: a number, optionally followed by hours, days, weeks, months or years
-    private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(hours?|days?|weeks?|months?|years?)?", Pattern.CASE_INSENSITIVE);
-    private static String currentDirectory;
-    private static List<Path> validXmlFileList = Collections.emptyList();
+    // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag;
+    // a quoted attribute value may hold ">", as in <p title="a > b">
+    private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b(?:\"[^\"]*\"|'[^']*'|[^'\"<>])*>";
+    // a medication duration: a number of up to 4 digits, optionally followed by hours, days, weeks, months or years;
+    // a longer number cannot be a real duration and would not fit the end date calculation
+    private static final Pattern DURATION = Pattern.compile("(\\d{1,4})\\s*(hours?|days?|weeks?|months?|years?)?", Pattern.CASE_INSENSITIVE);
+    private String currentDirectory;
+    private List<Path> validXmlFileList = Collections.emptyList();
 
     String admProviderNo = null;
     Demographic demographic = null;
@@ -208,7 +210,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private final NioFileManager nioFileManager = SpringUtils.getBean(NioFileManager.class);
     private static volatile DocumentBuilderFactory importFactory;
     private static volatile DocumentBuilderFactory safeParseFactory;
-    private static final SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddkkmmssSS");
+    private final SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddkkmmssSS");
 
     private LabUploadWs labUpload = new LabUploadWs();
 
@@ -360,14 +362,29 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             this.stopped = stopped;
         }
 
+        /**
+         * Gives the warnings and errors collected during the import, shown on the result page.
+         *
+         * @return List<String> the warnings, read only
+         */
         public List<String> getWarnings() {
             return warnings;
         }
 
+        /**
+         * Gives the per-patient results the import log is built from.
+         *
+         * @return List<String[]> one entry per imported patient file, read only
+         */
         public List<String[]> getLogs() {
             return logs;
         }
 
+        /**
+         * Gives where the import log was written.
+         *
+         * @return String the path of the import log file
+         */
         public String getImportLogPath() {
             return importLogPath;
         }
@@ -392,6 +409,9 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
      * @param programId        program ID to associate; pass "0" for the default
      * @param matchProviderNames whether to match providers by name during import
      * @param timeshiftInDays  shift appointment/note dates by this many days (0 = no shift)
+     * @return ImportResult the warnings, per-patient results and import log path
+     * @throws Exception when a file cannot be read or imported; an error part way through the
+     *                   files is returned as a warning with {@link ImportResult#isStopped()} set instead
      */
     public ImportResult importFromPath(LoggedInInfo loggedInInfo, Path inputPath,
             String providerNo, String programId, boolean matchProviderNames,
@@ -568,7 +588,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 try {
                     Files.deleteIfExists(path);
                 } catch (IOException e) {
-                    logger.error("Could not delete temporary import file " + path.getFileName() + ": " + e.getClass().getSimpleName());
+                    // the file name can hold a patient's name, so only the error type is logged
+                    logger.error("Could not delete a temporary import file: " + e.getClass().getSimpleName());
                 }
             });
         } catch (IOException e) {

@@ -98,7 +98,7 @@ public class OLISHL7Handler implements MessageHandler {
 
 	@Override
 	public Integer getLastLabNo() {
-		return 0;
+		return this.lastSegmentId;
 	}
 
 }

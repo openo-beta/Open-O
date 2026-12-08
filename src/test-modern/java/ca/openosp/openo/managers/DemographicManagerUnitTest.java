@@ -2212,7 +2212,8 @@ public class DemographicManagerUnitTest extends DemographicUnitTestBase {
             Integer result = manager.getDemographicNoByHinAndBirthDate(mockLoggedInInfo, "  ", "1980", "07", "05");
 
             assertThat(result).isNull();
-            verify(mockDemographicDao, never()).getUniqueDemographicNoByHinAndBirthDate(anyString(), anyString(), anyString(), anyString());
+            // no lookup at all, even one with null arguments that anyString() would not match
+            verifyNoInteractions(mockDemographicDao);
         }
 
         @Test
@@ -2221,7 +2222,8 @@ public class DemographicManagerUnitTest extends DemographicUnitTestBase {
             Integer result = manager.getDemographicNoByHinAndBirthDate(mockLoggedInInfo, TEST_HIN, "1980", null, "05");
 
             assertThat(result).isNull();
-            verify(mockDemographicDao, never()).getUniqueDemographicNoByHinAndBirthDate(anyString(), anyString(), anyString(), anyString());
+            // no lookup at all, even one with null arguments that anyString() would not match
+            verifyNoInteractions(mockDemographicDao);
         }
 
         @Test

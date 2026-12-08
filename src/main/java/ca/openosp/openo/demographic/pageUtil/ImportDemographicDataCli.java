@@ -166,7 +166,8 @@ public class ImportDemographicDataCli {
                         printUsage();
                         return EXIT_OK;
                     default:
-                        throw new IllegalArgumentException("Unknown argument: " + args[i]);
+                        // the value can be a patient file path, so only its position is reported
+                        throw new IllegalArgumentException("Unknown argument at position " + (i + 1) + ".");
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -577,7 +578,7 @@ public class ImportDemographicDataCli {
         try {
             Integer.parseInt(value.trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(option + " must be an integer, got: " + value);
+            throw new IllegalArgumentException(option + " must be an integer.");
         }
         return value.trim();
     }
