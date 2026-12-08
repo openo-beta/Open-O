@@ -135,6 +135,8 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -165,6 +167,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final String RISKFACTOR = "Risk";
     // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag
     private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b[^<>]*>";
+    // a medication duration: a number, optionally followed by hours, days, weeks, months or years
+    private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(hours?|days?|weeks?|months?|years?)?", Pattern.CASE_INSENSITIVE);
     private static String currentDirectory;
     private static List<Path> validXmlFileList = Collections.emptyList();
 
@@ -1768,22 +1772,18 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 if (StringUtils.filled(duration)) {
                     duration = duration.trim();
 
-                    drug.setDurUnit("D");
-
-                    // Singular and capitalised units too, so "1 Month" is not read as 1 day
-                    String durationText = duration.toLowerCase();
-                    if (durationText.endsWith("months") || durationText.endsWith("month")) {
-                        drug.setDurUnit("M");
-                    }
-                    if (durationText.endsWith("weeks") || durationText.endsWith("week")) {
-                        drug.setDurUnit("W");
-                    }
-                    if (durationText.endsWith("years") || durationText.endsWith("year")) {
-                        drug.setDurUnit("Y");
-                    }
-                    duration = Util.leadingNum(duration);
-                    if (NumberUtils.isDigits(duration)) {
+                    // Singular and capitalised units too, so "1 Month" is not read as 1 day; other units such as doses are invalid
+                    Matcher durationMatch = DURATION.matcher(duration);
+                    if (durationMatch.matches()) {
+                        duration = durationMatch.group(1);
+                        String unit = durationMatch.group(2) == null ? "D" : durationMatch.group(2).substring(0, 1).toUpperCase();
+                        // Prescriptions have no hours unit, so hours are rounded up to whole days: 12 hours is 1 day, 36 hours is 2 days
+                        if (unit.equals("H")) {
+                            duration = String.valueOf((Integer.parseInt(duration) + 23) / 24);
+                            unit = "D";
+                        }
                         drug.setDuration(duration);
+                        drug.setDurUnit(unit);
                     } else {
                         err_data.add("Error! Invalid Duration [" + medArray[i].getDuration() + "] for Medications");
                         duration = "";
