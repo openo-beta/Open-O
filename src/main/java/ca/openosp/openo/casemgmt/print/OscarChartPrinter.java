@@ -65,6 +65,7 @@ import ca.openosp.openo.commn.model.DemographicCust;
 import ca.openosp.openo.commn.model.DemographicExt;
 import ca.openosp.openo.commn.model.Drug;
 import ca.openosp.openo.commn.model.Dxresearch;
+import ca.openosp.openo.commn.model.PharmacyInfo;
 import ca.openosp.openo.commn.model.Prevention;
 import ca.openosp.openo.commn.model.Provider;
 import ca.openosp.openo.commn.model.Tickler;
@@ -379,6 +380,30 @@ public class OscarChartPrinter {
             }
             document.add(table);
         }
+    }
+
+    /**
+     * Prints the patient's preferred pharmacy under the patient information.
+     *
+     * @param pharmacy PharmacyInfo the preferred pharmacy, or null when the patient has none
+     * @throws DocumentException if the section cannot be added to the PDF
+     */
+    public void printPreferredPharmacy(PharmacyInfo pharmacy) throws DocumentException {
+        if (pharmacy == null) {
+            return;
+        }
+        addSubSectionHeading("Preferred Pharmacy");
+        PdfPTable table = createFieldTable();
+        addField(table, "Name", pharmacy.getName());
+        addField(table, "Address", pharmacy.getAddress());
+        addField(table, "City", pharmacy.getCity());
+        addField(table, "Province", pharmacy.getProvince());
+        addField(table, "Postal Code", pharmacy.getPostalCode());
+        addField(table, "Phone", pharmacy.getPhone1());
+        addField(table, "Phone 2", pharmacy.getPhone2());
+        addField(table, "Fax", pharmacy.getFax());
+        addField(table, "Email", pharmacy.getEmail());
+        addFieldTable(table);
     }
 
     private String getReferralDoctor(String field) {

@@ -127,6 +127,9 @@ import ca.openosp.openo.commn.model.PartialDate;
 import ca.openosp.openo.commn.model.PharmacyInfo;
 import ca.openosp.openo.commn.model.ProfessionalSpecialist;
 import ca.openosp.openo.commn.model.Provider;
+import ca.openosp.openo.hospitalReportManager.HRMReport;
+import ca.openosp.openo.hospitalReportManager.HRMReportParser;
+import ca.openosp.openo.hospitalReportManager.HRMUtil;
 import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentCommentDao;
 import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentDao;
 import ca.openosp.openo.hospitalReportManager.dao.HRMDocumentToDemographicDao;
@@ -228,7 +231,7 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final DemographicArchiveDao demoArchiveDao = (DemographicArchiveDao) SpringUtils.getBean(DemographicArchiveDao.class);
     private static final DemographicContactDao contactDao = (DemographicContactDao) SpringUtils.getBean(DemographicContactDao.class);
     private static final PartialDateDao partialDateDao = (PartialDateDao) SpringUtils.getBean(PartialDateDao.class);
-    private static final HRMDocumentToDemographicDao hrmDocToDemographicDao = (HRMDocumentToDemographicDao) SpringUtils.getBean(HRMDocumentToDemographicDao.class);
+    static final HRMDocumentToDemographicDao hrmDocToDemographicDao = (HRMDocumentToDemographicDao) SpringUtils.getBean(HRMDocumentToDemographicDao.class);
     private static final HRMDocumentDao hrmDocDao = (HRMDocumentDao) SpringUtils.getBean(HRMDocumentDao.class);
     private static final HRMDocumentCommentDao hrmDocCommentDao = (HRMDocumentCommentDao) SpringUtils.getBean(HRMDocumentCommentDao.class);
     private static final CaseManagementManager cmm = (CaseManagementManager) SpringUtils.getBean(CaseManagementManager.class);
@@ -3655,6 +3658,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                     exportPdfPart(demoNo, "consultation requests", () -> consultRequestToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "consultationRequests", demoNo)));
                     exportPdfPart(demoNo, "forms", () -> formsToPDF(loggedInInfo, demoNo, createExportSubFolder(patientFolderPath, "patientForms", demoNo)));
                     exportPdfPart(demoNo, "documents", () -> copyPDFDocuments(loggedInInfo, demographic, patientFolderPath));
+                    exportPdfPart(demoNo, "HRM reports", () -> hrmToPDF(loggedInInfo, demoNo, patientFolderPath));
                 }
                 if (ticked.contains("exLaboratoryResults")) {
                     exportPdfPart(demoNo, "labs", () -> labsToPDF(loggedInInfo, demographic, patientFolderPath));
@@ -3912,6 +3916,7 @@ public class DemographicExportAction42Action extends ActionSupport {
             printer.printDocHeaderFooter();
 
             printer.printMasterRecord();
+            printer.printPreferredPharmacy(preferredPharmacy(demographic.getDemographicNo()));
             if (ticked.contains("exAppointments")) printer.printAppointmentHistory();
             printer.setNewPage(true);
 
@@ -4004,6 +4009,81 @@ public class DemographicExportAction42Action extends ActionSupport {
             }
         }
         return accessionMap;
+    }
+
+    /**
+     * Gives the patient's preferred pharmacy, the first active one, as the XML export does.
+     *
+     * @param demographicNo Integer the patient number
+     * @return PharmacyInfo the preferred pharmacy, or null when the patient has none
+     */
+    private PharmacyInfo preferredPharmacy(Integer demographicNo) {
+        DemographicPharmacyDao demographicPharmacyDao = SpringUtils.getBean(DemographicPharmacyDao.class);
+        PharmacyInfoDao pharmacyInfoDao = SpringUtils.getBean(PharmacyInfoDao.class);
+        List<DemographicPharmacy> pharmacies = demographicPharmacyDao.findByDemographicId(demographicNo);
+        if (pharmacies.isEmpty()) {
+            return null;
+        }
+        return pharmacyInfoDao.find(pharmacies.get(0).getPharmacyId());
+    }
+
+    /**
+     * Prints each HRM report of the patient to hrm/ in the patient's PDF export folder. A report that is a file
+     * other than a PDF or an image, such as a Word document, is saved as that file.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demoNo String the patient number
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @throws SecurityException if the user may not read HRM reports
+     */
+    void hrmToPDF(LoggedInInfo loggedInInfo, String demoNo, Path patientFolderPath) {
+        List<HRMDocumentToDemographic> hrmLinks = hrmDocToDemographicDao.findByDemographicNo(demoNo);
+        if (hrmLinks.isEmpty()) return;
+
+        File hrmDirectory = createExportSubFolder(patientFolderPath, "hrm", demoNo);
+        for (HRMDocumentToDemographic hrmLink : hrmLinks) {
+            Integer hrmId = hrmLink.getHrmDocumentId();
+            Path printed = null;
+            try {
+                printed = HRMUtil.renderHRM(loggedInInfo, hrmId);
+                if (Files.size(printed) == 0) {
+                    throw new IOException("empty HRM print");
+                }
+                String extension = ".pdf";
+                if (!isPdf(printed)) {
+                    // a binary report that is not a PDF or an image is printed as the original file
+                    HRMReport report = HRMReportParser.parseReport(loggedInInfo, hrmId);
+                    extension = report != null && StringUtils.filled(report.getFileExtension()) ? report.getFileExtension() : ".bin";
+                    exportError.add("Warning! HRM report " + hrmId + " of Patient " + demoNo + " is not a PDF, exported as the original " + extension + " file");
+                }
+                File exportFile = PathValidationUtils.validatePath(demoNo + "_hrm_" + hrmId + extension, hrmDirectory);
+                Files.move(printed, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (SecurityException e) {
+                // the user may not read HRM reports: the whole part is noted once in the export log
+                throw e;
+            } catch (Exception e) {
+                logger.error("Failed to print HRM report " + hrmId + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
+                exportError.add("Error! HRM report " + hrmId + " of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } finally {
+                deleteQuietly(printed);
+            }
+        }
+    }
+
+    private boolean isPdf(Path file) throws IOException {
+        byte[] start = new byte[4];
+        try (InputStream in = Files.newInputStream(file)) {
+            return in.read(start) == 4 && new String(start, StandardCharsets.US_ASCII).equals("%PDF");
+        }
+    }
+
+    private void deleteQuietly(Path file) {
+        if (file == null) return;
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            logger.error("Could not delete a temporary HRM print: " + e.getClass().getSimpleName());
+        }
     }
 
     /**
