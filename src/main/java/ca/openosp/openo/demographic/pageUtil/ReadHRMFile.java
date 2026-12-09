@@ -85,7 +85,7 @@ public class ReadHRMFile {
             transactionInformation = pr.getTransactionInformation();
 
         } catch (JAXBException ex) {
-            MiscUtils.getLogger();
+            MiscUtils.getLogger().error("Could not read HRM report file for export", ex);
         }
     }
 

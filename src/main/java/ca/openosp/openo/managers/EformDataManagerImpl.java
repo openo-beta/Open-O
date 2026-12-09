@@ -156,6 +156,20 @@ public class EformDataManagerImpl implements EformDataManager {
             throw new RuntimeException("missing required sec object (_eform)");
         }
 
+        return saveEformAsTempPDF(loggedInInfo, fdid);
+    }
+
+    @Override
+    public Path printEformPDF(LoggedInInfo loggedInInfo, int fdid) throws PDFGenerationException {
+
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_eform", SecurityInfoManager.READ, null)) {
+            throw new RuntimeException("missing required sec object (_eform)");
+        }
+
+        return saveEformAsTempPDF(loggedInInfo, fdid);
+    }
+
+    private Path saveEformAsTempPDF(LoggedInInfo loggedInInfo, int fdid) throws PDFGenerationException {
         EFormData eformData = eFormDataDao.find(fdid);
         Path path = null;
         try {
