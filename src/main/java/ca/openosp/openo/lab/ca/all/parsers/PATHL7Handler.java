@@ -204,7 +204,7 @@ public class PATHL7Handler implements MessageHandler {
     public String getAccessionNum() {
         try {
 
-            String str = msg.getRESPONSE().getORDER_OBSERVATION(0).getORC().getFillerOrderNumber().getEntityIdentifier().getValue();
+            String str = getFillerOrderNumber();
 
             String accessionNum = getString(str);
 
@@ -214,10 +214,10 @@ public class PATHL7Handler implements MessageHandler {
             } else if (nums.length == 5) {
                 return nums[0] + "-" + nums[1] + "-" + nums[2];
             } else {
-
-
                 if (nums.length > 1)
                     return nums[0] + "-" + nums[1];
+                // Lab versions are matched on the accession number alone, across all patients.
+                // A one-part number is not unique enough, so it is left empty to keep it out of that matching.
                 else
                     return "";
             }
@@ -925,8 +925,9 @@ public class PATHL7Handler implements MessageHandler {
         }
     }
 
-    public String getFillerOrderNumber() {
-        return "";
+    public String getFillerOrderNumber() throws HL7Exception {
+        // an empty field gives "" as before, not null
+        return getString(msg.getRESPONSE().getORDER_OBSERVATION(0).getORC().getFillerOrderNumber().getEntityIdentifier().getValue());
     }
 
     public String getEncounterId() {
