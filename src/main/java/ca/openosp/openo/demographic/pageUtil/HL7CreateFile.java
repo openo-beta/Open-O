@@ -247,6 +247,15 @@ public class HL7CreateFile {
         return providerLabRoutingQueue;
     }
 
+    /**
+     * Gets the physician notes found in the lab results, each note once.
+     *
+     * @return String the physician notes joined by a space, empty when there are none
+     */
+    public String getPhysiciansNotes() {
+        return reviewerComment.toString().trim();
+    }
+
     private void acknowldegeLab(LaboratoryResultsDocument.LaboratoryResults lab) {
 
         /*

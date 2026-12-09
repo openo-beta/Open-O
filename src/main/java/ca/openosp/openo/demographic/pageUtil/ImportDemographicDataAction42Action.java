@@ -3454,6 +3454,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         Integer demographicNo = demographic.getDemographicNo();
 
         if (demographicNo != null && demographicNo > 0) {
+            // the chart is saved now, so the import log can name it even if a later write fails
+            entries.put(PATIENTID + importNo, demographicNo);
 
             //Put enrolment history into demographicArchive
             for (int i = 0; i < roster_status.length - 1; i++) {
@@ -3682,7 +3684,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             return text;
         }
 
-        text = text.replaceAll("(?i)<\\s*br\\b[^>]*>", "\n")
+        text = text.replaceAll("(?i)<\\s*br\\b(?:\"[^\"]*\"|'[^']*'|[^'\"<>])*>", "\n")
                 .replaceAll("(?i)</\\s*(div|p|li|tr|h[1-6])\\s*>", "\n")
                 .replaceAll(HTML_TAG, "");
 
@@ -4787,6 +4789,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                                 providerLabRoutingDao.batchPersist(new ArrayList<>(providerLabRoutings.subList(1, providerLabRoutings.size())));
                             }
                         }
+                    }
+
+                    // without a reviewer there is no routing comment to hold the physician notes,
+                    // so they are saved as an annotation on the lab
+                    String physiciansNotes = hl7CreateFile.getPhysiciansNotes();
+                    if (providerLabRoutings.isEmpty() && StringUtils.filled(physiciansNotes)) {
+                        CaseManagementNote cmNote = prepareCMNote("2", null);
+                        cmNote.setNote(physiciansNotes);
+                        saveLinkNote(cmNote, CaseManagementNoteLink.LABTEST, (long) labNo, "0-0");
                     }
                 }
             } catch (Exception e) {

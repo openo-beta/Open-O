@@ -41,6 +41,14 @@ class ImportDemographicDataCleanNoteUnitTest {
     }
 
     @Test
+    @DisplayName("should turn a line break into a new line when an attribute holds a greater-than sign")
+    void shouldBreakLine_whenBrAttributeHoldsGreaterThan() {
+        String text = ImportDemographicDataAction42Action.cleanEncounterText("<p>First<br title=\"a > b\"/>Second</p>");
+
+        assertThat(text).isEqualTo("First\nSecond");
+    }
+
+    @Test
     @DisplayName("should return an empty text when the note has only markup or nothing")
     void shouldReturnEmpty_whenNoteHasNoText() {
         assertThat(ImportDemographicDataAction42Action.cleanEncounterText(null)).isEmpty();

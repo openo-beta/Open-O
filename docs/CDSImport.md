@@ -156,7 +156,7 @@ The import log is a text file (`CDS5_Import_Event_<date>.log`) written to `BASE_
 | 1 | Bad or missing arguments, or the input path cannot be read |
 | 2 | Configuration problem (`oscar.properties` not found, application context failed to start) |
 | 3 | Provider unknown, inactive, or without write privilege on `_demographic` |
-| 4 | The import itself failed, or stopped before the end (the import log and warnings are still written) |
+| 4 | The import itself failed, or stopped before the end (the import log and warnings file are still written when they can be; a write that fails is reported on the console) |
 
 ## Troubleshooting
 
