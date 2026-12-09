@@ -292,4 +292,73 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         assertThat(result).isEqualTo("fail");
         assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_FOLDER);
     }
+
+    @Test
+    @DisplayName("should report no patient exported when every part of the only patient fails")
+    void shouldSetNoPatientStatus_whenEveryPartOfThePatientFails() throws Exception {
+        DemographicManager demographicManager = DemographicExportAction42Action.demographicManager;
+        Demographic patient = new Demographic();
+        patient.setDemographicNo(1);
+        patient.setFirstName("John");
+        patient.setLastName("Doe");
+        patient.setYearOfBirth("1980");
+        patient.setMonthOfBirth("01");
+        patient.setDateOfBirth("15");
+        patient.setPatientStatus("AC");
+        when(demographicManager.getDemographic(any(), anyString())).thenReturn(patient);
+        String tmpDir = tmpRoot.resolve("AllFail1").toString();
+
+        try {
+            // nothing is ticked, so only the chart is printed, and the chart printer fails without its beans
+            String result = action.exportPdf(null, Arrays.asList("1"), tmpDir, "", "");
+
+            assertThat(result).isEqualTo("fail");
+        } finally {
+            reset(demographicManager);
+        }
+        assertThat(action.exportError).containsExactly("Error! The chart of Patient 1 could not be exported");
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_NO_PATIENT);
+        assertThat(response.getContentAsByteArray()).isEmpty();
+        assertThat(new File(tmpDir)).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("should name the encryption as the reason when the encryption is interrupted")
+    void shouldSetEncryptReason_whenEncryptionIsInterrupted() throws Exception {
+        // a PGP program that runs until it is stopped
+        Path slowPgp = Files.write(tmpRoot.resolve("slow-pgp.sh"), "#!/bin/sh\nexec sleep 30\n".getBytes(StandardCharsets.US_ASCII));
+        assertThat(slowPgp.toFile().setExecutable(true)).isTrue();
+        String oldBin = properties.getProperty("PGP_BIN");
+        properties.setProperty("PGP_BIN", slowPgp.toString());
+        action.pgpReady = "Yes";
+        String[] result = new String[1];
+        boolean[] stillInterrupted = new boolean[1];
+        Thread export = new Thread(() -> {
+            try {
+                result[0] = action.zipAndDownloadPdfExport(null, exportDir.toString(), "John_Doe_1_15011980", "", "");
+            } catch (Exception e) {
+                result[0] = e.getClass().getSimpleName();
+            }
+            stillInterrupted[0] = Thread.currentThread().isInterrupted();
+        });
+
+        try {
+            export.start();
+            // the zip is written before the encryption starts
+            long deadline = System.currentTimeMillis() + 10000;
+            while (!new File(exportDir, "John_Doe_1_15011980_pdf.zip").exists() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            Thread.sleep(500);
+            export.interrupt();
+            export.join(10000);
+        } finally {
+            restore("PGP_BIN", oldBin);
+        }
+        assertThat(export.isAlive()).isFalse();
+        assertThat(result[0]).isEqualTo("fail");
+        assertThat(stillInterrupted[0]).isTrue();
+        assertThat(response.getCookie("exportStatus").getValue()).isEqualTo(DemographicExportAction42Action.EXPORT_ERROR_ENCRYPT);
+        assertThat(response.getContentAsByteArray()).isEmpty();
+    }
 }

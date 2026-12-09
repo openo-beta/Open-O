@@ -48,7 +48,7 @@ class DemographicExportHrmPdfUnitTest extends DemographicExportActionUnitTestBas
     Path tmp;
 
     private final LoggedInInfo loggedInInfo = mock(LoggedInInfo.class);
-    private final HRMDocumentToDemographicDao hrmLinks = DemographicExportAction42Action.hrmDocToDemographicDao;
+    private HRMDocumentToDemographicDao hrmLinks;
     private MockedStatic<HRMUtil> hrmUtil;
     private MockedStatic<HRMReportParser> hrmParser;
     private Path patientFolder;
@@ -64,6 +64,8 @@ class DemographicExportHrmPdfUnitTest extends DemographicExportActionUnitTestBas
         createAndRegisterMock(NioFileManager.class);
         hrmUtil = mockStatic(HRMUtil.class);
         hrmParser = mockStatic(HRMReportParser.class);
+        // read after the inherited setup, which loads the action with the Spring mocks in place
+        hrmLinks = DemographicExportAction42Action.hrmDocToDemographicDao;
         patientFolder = Files.createDirectories(tmp.resolve("Doe_John_1"));
         HRMDocumentToDemographic first = new HRMDocumentToDemographic();
         first.setHrmDocumentId(40);
@@ -161,5 +163,78 @@ class DemographicExportHrmPdfUnitTest extends DemographicExportActionUnitTestBas
         action.hrmToPDF(loggedInInfo, "1", patientFolder);
 
         assertThat(patientFolder.resolve("hrm")).doesNotExist();
+    }
+
+    /**
+     * Writes a print the way the HRM printer does: one file in its own tempPDF folder.
+     */
+    private Path printedInOwnFolder(String content) throws Exception {
+        Path folder = Files.createTempDirectory(tmp, "tempPDF");
+        Path file = folder.resolve("temporaryPDF1.pdf");
+        Files.write(file, content.getBytes(StandardCharsets.US_ASCII));
+        return file;
+    }
+
+    @Test
+    @DisplayName("should remove the printer's temporary folder after each report, printed or not")
+    void shouldRemoveTemporaryFolder_whenReportIsSavedOrFails() throws Exception {
+        Path saved = printedInOwnFolder("%PDF report 40");
+        Path empty = printedInOwnFolder("");
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 40)).thenReturn(saved);
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 41)).thenReturn(empty);
+
+        action.hrmToPDF(loggedInInfo, "1", patientFolder);
+
+        assertThat(patientFolder.resolve("hrm/1_hrm_40.pdf")).exists();
+        assertThat(saved.getParent()).doesNotExist();
+        assertThat(empty.getParent()).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("should keep a folder that is not the printer's own or still holds other files")
+    void shouldKeepFolder_whenNotEmptyOrNotPrinterFolder() throws Exception {
+        Path shared = printedInOwnFolder("%PDF report 40");
+        Path other = Files.write(shared.getParent().resolve("other.pdf"), "%PDF other".getBytes(StandardCharsets.US_ASCII));
+        Path plain = printed("%PDF report 41");
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 40)).thenReturn(shared);
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 41)).thenReturn(plain);
+
+        action.hrmToPDF(loggedInInfo, "1", patientFolder);
+
+        assertThat(other).exists();
+        assertThat(plain.getParent()).exists();
+        assertThat(patientFolder.resolve("hrm/1_hrm_41.pdf")).exists();
+    }
+
+    @Test
+    @DisplayName("should add the dot to an original file extension given without one")
+    void shouldAddDot_whenExtensionHasNone() throws Exception {
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 40)).thenReturn(printed("word document bytes"));
+        hrmUtil.when(() -> HRMUtil.renderHRM(loggedInInfo, 41)).thenReturn(printed("%PDF report 41"));
+        HRMReport report = mock(HRMReport.class);
+        when(report.getFileExtension()).thenReturn("docx");
+        hrmParser.when(() -> HRMReportParser.parseReport(eq(loggedInInfo), eq(40))).thenReturn(report);
+
+        action.hrmToPDF(loggedInInfo, "1", patientFolder);
+
+        assertThat(patientFolder.resolve("hrm/1_hrm_40.docx")).exists();
+        assertThat(action.exportError).containsExactly("Warning! HRM report 40 of Patient 1 is not a PDF, exported as the original .docx file");
+    }
+
+    @Test
+    @DisplayName("should name the extension of the original file with one leading dot, or .bin when unknown")
+    void shouldNormalizeExtension_whenReadFromReport() {
+        assertThat(DemographicExportAction42Action.hrmFileExtension(reportWithExtension(".doc"))).isEqualTo(".doc");
+        assertThat(DemographicExportAction42Action.hrmFileExtension(reportWithExtension("rtf"))).isEqualTo(".rtf");
+        assertThat(DemographicExportAction42Action.hrmFileExtension(reportWithExtension(" "))).isEqualTo(".bin");
+        assertThat(DemographicExportAction42Action.hrmFileExtension(reportWithExtension("."))).isEqualTo(".bin");
+        assertThat(DemographicExportAction42Action.hrmFileExtension(reportWithExtension(null))).isEqualTo(".bin");
+        assertThat(DemographicExportAction42Action.hrmFileExtension(null)).isEqualTo(".bin");
+    }
+
+    private HRMReport reportWithExtension(String extension) {
+        HRMReport report = mock(HRMReport.class);
+        when(report.getFileExtension()).thenReturn(extension);
+        return report;
     }
 }

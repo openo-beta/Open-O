@@ -584,52 +584,51 @@ public class Util {
             }
             
             byte[] buf = new byte[1024];
-            ZipOutputStream zout = new ZipOutputStream(new FileOutputStream(outputFile));
-            Map<String, Boolean> dirMap = new HashMap<String, Boolean>();
-            for (String dir : dirs) {
-                dirMap.put(dir, true);
-            }
-            for (String dir : dirMap.keySet()) {
-                if (!dir.isEmpty()) {
-                    zout.putNextEntry(new ZipEntry(dir + "/"));
+            // both streams are closed even when a file cannot be read or written
+            try (ZipOutputStream zout = new ZipOutputStream(new FileOutputStream(outputFile))) {
+                Map<String, Boolean> dirMap = new HashMap<String, Boolean>();
+                for (String dir : dirs) {
+                    dirMap.put(dir, true);
+                }
+                for (String dir : dirMap.keySet()) {
+                    if (!dir.isEmpty()) {
+                        zout.putNextEntry(new ZipEntry(dir + "/"));
+                    }
+                }
+
+                for (int x = 0; x < files.size(); x++) {
+                    File f = files.get(x);
+                    if (f == null) continue;
+
+                    // Validate the file path
+                    if (!isPathWithinDirectory(f, dirName)) {
+                        logger.error("Error! File path is outside the allowed directory: " + f.getAbsolutePath());
+                        return false;
+                    }
+
+                    String dir = dirs.get(x);
+
+                    if (dir.isEmpty()) {
+
+                        // Add ZIP entry to output stream
+                        zout.putNextEntry(new ZipEntry(f.getName()));
+
+                    } else {
+                        zout.putNextEntry(new ZipEntry(dir + "/" + f.getName()));
+
+                    }
+                    // Transfer bytes from the input files to the ZIP file
+                    try (FileInputStream fin = new FileInputStream(f.getAbsolutePath())) {
+                        int len;
+                        while ((len = fin.read(buf)) > 0) {
+                            zout.write(buf, 0, len);
+                        }
+                    }
+
+                    // Complete the entry
+                    zout.closeEntry();
                 }
             }
-
-            for (int x = 0; x < files.size(); x++) {
-                File f = files.get(x);
-                if (f == null) continue;
-
-                // Validate the file path
-                if (!isPathWithinDirectory(f, dirName)) {
-                    logger.error("Error! File path is outside the allowed directory: " + f.getAbsolutePath());
-                    return false;
-                }
-
-                FileInputStream fin = new FileInputStream(f.getAbsolutePath());
-
-                String dir = dirs.get(x);
-
-                if (dir.isEmpty()) {
-
-                    // Add ZIP entry to output stream
-                    zout.putNextEntry(new ZipEntry(f.getName()));
-
-                } else {
-                    zout.putNextEntry(new ZipEntry(dir + "/" + f.getName()));
-
-                }
-                // Transfer bytes from the input files to the ZIP file
-                int len;
-                while ((len = fin.read(buf)) > 0) {
-                    zout.write(buf, 0, len);
-                }
-
-                // Complete the entry
-                zout.closeEntry();
-                fin.close();
-            }
-            // Complete the ZIP file
-            zout.close();
             return true;
 
         } catch (IOException ex) {

@@ -24,7 +24,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,7 +47,7 @@ class DemographicExportEformUnitTest extends DemographicExportActionUnitTestBase
     void setUpEforms() throws Exception {
         reset(DemographicExportAction42Action.eformManager, DemographicExportAction42Action.providerManager);
         when(DemographicExportAction42Action.eformManager.findCurrentByDemographicIdNoData(any(), eq(54))).thenReturn(eforms);
-        when(DemographicExportAction42Action.eformManager.createEformPDF(any(), anyInt())).thenAnswer(call -> {
+        when(DemographicExportAction42Action.eformManager.printEformPDF(any(), anyInt())).thenAnswer(call -> {
             int fdid = call.getArgument(1);
             if (fdid == 999) throw new IllegalStateException("cannot print");
             return Files.write(Files.createTempFile(tmpDir, "eform", ".tmp"), "%PDF-1.4".getBytes());
@@ -135,5 +137,21 @@ class DemographicExportEformUnitTest extends DemographicExportActionUnitTestBase
 
         assertThat(patientRec.sizeOfReportsArray()).isZero();
         assertThat(action.exportError).anyMatch(line -> line.contains("eForms of Patient 54 could not be read"));
+    }
+
+    @Test
+    @DisplayName("should print eForms with the read privilege and remove the printer's temporary folder")
+    void shouldPrintWithReadPrivilegeAndRemoveTemporaryFolder_whenEformPrints() throws Exception {
+        eform(7, "Intake", Time.valueOf("10:00:00"));
+        Path printerFolder = Files.createTempDirectory(tmpDir, "tempPDF");
+        when(DemographicExportAction42Action.eformManager.printEformPDF(any(), eq(7)))
+                .thenReturn(Files.write(printerFolder.resolve("Intake_1.pdf"), "%PDF-1.4".getBytes()));
+        File exportFolder = Files.createDirectories(tmpDir.resolve("eforms")).toFile();
+
+        action.eformToPDF(loggedInInfo, "54", exportFolder);
+
+        assertThat(new File(exportFolder, "54_eform_7.pdf")).exists();
+        assertThat(printerFolder).doesNotExist();
+        verify(DemographicExportAction42Action.eformManager, never()).createEformPDF(any(), anyInt());
     }
 }

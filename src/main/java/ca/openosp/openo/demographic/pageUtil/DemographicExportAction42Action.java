@@ -36,6 +36,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -93,6 +94,10 @@ import ca.openosp.openo.casemgmt.model.CaseManagementNoteExt;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteLink;
 import ca.openosp.openo.casemgmt.print.OscarChartPrinter;
 import ca.openosp.openo.casemgmt.service.CaseManagementManager;
+import ca.openosp.openo.commn.dao.MeasurementDao;
+import ca.openosp.openo.commn.dao.MeasurementTypeDao;
+import ca.openosp.openo.commn.model.Measurement;
+import ca.openosp.openo.commn.model.MeasurementType;
 import ca.openosp.openo.commn.dao.AbstractCodeSystemDao;
 import ca.openosp.openo.commn.dao.ContactDao;
 import ca.openosp.openo.commn.dao.DemographicArchiveDao;
@@ -258,6 +263,8 @@ public class DemographicExportAction42Action extends ActionSupport {
             "exRiskFactors", "exAllergiesAndAdverseReactions", "exMedicationsAndTreatments", "exImmunizations",
             "exLaboratoryResults", "exAppointments", "exClinicalNotes", "exReportsReceived", "exAlertsAndSpecialNeeds",
             "exCareElements"};
+    static final MeasurementDao measurementDao = SpringUtils.getBean(MeasurementDao.class);
+    static final MeasurementTypeDao measurementTypeDao = SpringUtils.getBean(MeasurementTypeDao.class);
     private static final Hl7TextInfoDao hl7TxtInfoDao = (Hl7TextInfoDao) SpringUtils.getBean(Hl7TextInfoDao.class);
     private static final Hl7TextMessageDao hl7TxtMssgDao = (Hl7TextMessageDao) SpringUtils.getBean(Hl7TextMessageDao.class);
     private static final DemographicExtDao demographicExtDao = (DemographicExtDao) SpringUtils.getBean(DemographicExtDao.class);
@@ -282,6 +289,14 @@ public class DemographicExportAction42Action extends ActionSupport {
     private static final int CDS_EMAIL_MAX_LENGTH = 50;
     private static final Pattern BASE64_PATTERN = Pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$");
     private static final String RISKFACTOR = "Risk";
+    // CDS schema limits of a lab result value (text120) and of TestResultsInformationReportedByTheLab (text32K)
+    static final int LAB_RESULT_VALUE_MAX_LENGTH = 120;
+    static final int LAB_RESULT_INFORMATION_MAX_LENGTH = 32768;
+    // the folder name start of a temporary print, see NioFileManagerImpl.saveTempFile
+    private static final String RENDER_TEMP_FOLDER_PREFIX = "tempPDF";
+    // the measurement types the XML export writes as care elements; weight and hypoglycemic episodes have their own check in isCdsCareElement
+    private static final Set<String> CDS_CARE_ELEMENT_TYPES = Set.of("HT", "WT", "WAIS", "WC", "BP", "POSK", "SKST", "SMBG", "DMME",
+            "SMCD", "MCCN", "MCCE", "MCCS", "MCCO", "EYEE", "FTE", "FTLS", "CGSD", "HYPE");
     public static final int CMS4 = 0;
     public static final int E2E = 1;
     public static final int PDF = 2;
@@ -3646,11 +3661,6 @@ public class DemographicExportAction42Action extends ActionSupport {
                     continue;
                 }
 
-                if (firstPatientFile == null) {
-                    firstPatientFile = demographic.getFirstName() + "_" + demographic.getLastName() + "_" + demoNo + "_"
-                            + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
-                }
-
                 // one part that fails is noted in the export log, the rest of the patient is still exported
                 exportPdfPart(demoNo, "chart", () -> echartToPDF(loggedInInfo, demographic, patientFolderPath, ticked));
                 if (ticked.contains("exReportsReceived")) {
@@ -3662,6 +3672,12 @@ public class DemographicExportAction42Action extends ActionSupport {
                 }
                 if (ticked.contains("exLaboratoryResults")) {
                     exportPdfPart(demoNo, "labs", () -> labsToPDF(loggedInInfo, demographic, patientFolderPath));
+                }
+
+                // a patient counts as exported only when at least one of its files was written
+                if (firstPatientFile == null && hasExportedFile(patientFolderPath)) {
+                    firstPatientFile = demographic.getFirstName() + "_" + demographic.getLastName() + "_" + demoNo + "_"
+                            + demographic.getDateOfBirth() + demographic.getMonthOfBirth() + demographic.getYearOfBirth();
                 }
             }
 
@@ -3680,6 +3696,21 @@ public class DemographicExportAction42Action extends ActionSupport {
             }
         }
         return ffwd;
+    }
+
+    /**
+     * Tells whether a patient's export folder holds at least one file. Empty folders are not zipped.
+     *
+     * @param patientFolderPath Path the patient's PDF export folder
+     * @return boolean true when the folder or one of its subfolders holds a file
+     */
+    private boolean hasExportedFile(Path patientFolderPath) {
+        try (Stream<Path> paths = Files.walk(patientFolderPath)) {
+            return paths.anyMatch(Files::isRegularFile);
+        } catch (IOException e) {
+            logger.error("Could not read a PDF export folder: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     /**
@@ -3821,7 +3852,15 @@ public class DemographicExportAction42Action extends ActionSupport {
         if (pgpReady.equals("Yes")) {
             //PGP encrypt zip file
             PGPEncrypt pgp = new PGPEncrypt();
-            if (pgp.encrypt(zipName, tmpDir)) {
+            boolean encrypted;
+            try {
+                encrypted = pgp.encrypt(zipName, tmpDir);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("Interrupted while encrypting the export");
+                encrypted = false;
+            }
+            if (encrypted) {
 
                 // Set success cookie before download so JS knows export completed
                 setExportStatusCookie(response, "success");
@@ -3938,6 +3977,16 @@ public class DemographicExportAction42Action extends ActionSupport {
             if (ticked.contains("exMedicationsAndTreatments")) printer.printRx(loggedInInfo, String.valueOf(demographicNumber));
 
             if (ticked.contains("exImmunizations")) printer.printPreventions();
+            if (ticked.contains("exCareElements")) {
+                List<Measurement> careElements = null;
+                try {
+                    careElements = careElements(loggedInInfo, demographicNumber);
+                } catch (SecurityException e) {
+                    // the user may not read measurements: the rest of the chart is still printed
+                    exportError.add("Error! The care elements of Patient " + demographicNumber + " could not be exported");
+                }
+                if (careElements != null) printer.printCareElements(careElements, measurementTypeNames(careElements));
+            }
             printer.printTicklers(loggedInInfo);
             if (ticked.contains("exProblemList")) printer.printDiseaseRegistry();
 
@@ -3965,6 +4014,61 @@ public class DemographicExportAction42Action extends ActionSupport {
             exportError.add("Error! The chart of Patient " + demographic.getDemographicNo() + " could not be printed to PDF, not exported");
         }
 
+    }
+
+    /**
+     * The care elements of a patient: the measurements the XML export writes as CDS care elements, such as blood pressure or height.
+     *
+     * @param loggedInInfo LoggedInInfo the user running the export
+     * @param demographicNo int the patient
+     * @return List&lt;Measurement&gt; the care elements, by name and then newest first
+     * @throws SecurityException if the user may not read measurements
+     */
+    List<Measurement> careElements(LoggedInInfo loggedInInfo, int demographicNo) {
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_measurement", SecurityInfoManager.READ, demographicNo)) {
+            throw new SecurityException("missing required sec object (_measurement)");
+        }
+        List<Measurement> measurements = new ArrayList<>(measurementDao.findByDemographicId(demographicNo));
+        measurements.removeIf(measurement -> !isCdsCareElement(measurement));
+
+        Map<String, String> names = measurementTypeNames(measurements);
+        measurements.sort(Comparator.comparing((Measurement m) -> names.getOrDefault(m.getType(), StringUtils.noNull(m.getType())), String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(Measurement::getDateObserved, Comparator.nullsLast(Comparator.reverseOrder())));
+        return measurements;
+    }
+
+    /**
+     * Whether the XML export writes the measurement as a CDS care element: its type is one of CDS_CARE_ELEMENT_TYPES,
+     * a weight is in kg, and hypoglycemic episodes are a whole number.
+     *
+     * @param measurement Measurement the measurement
+     * @return boolean true if the XML export writes it as a care element
+     */
+    static boolean isCdsCareElement(Measurement measurement) {
+        String type = measurement.getType();
+        if (!CDS_CARE_ELEMENT_TYPES.contains(type)) return false;
+        if ("WT".equals(type)) return StringUtils.noNull(measurement.getMeasuringInstruction()).toLowerCase().startsWith("in kg");
+        if ("HYPE".equals(type)) return StringUtils.isInteger(StringUtils.noNull(measurement.getDataField()).trim());
+        return true;
+    }
+
+    /**
+     * The name of each measurement type in the list, such as "Blood Pressure" for "BP".
+     *
+     * @param measurements List&lt;Measurement&gt; the measurements
+     * @return Map&lt;String, String&gt; the type description by type code; a type without one is left out
+     */
+    private Map<String, String> measurementTypeNames(List<Measurement> measurements) {
+        Map<String, String> names = new HashMap<>();
+        for (Measurement measurement : measurements) {
+            String type = measurement.getType();
+            if (type == null || names.containsKey(type)) continue;
+            List<MeasurementType> measurementTypes = measurementTypeDao.findByType(type);
+            if (!measurementTypes.isEmpty() && StringUtils.filled(measurementTypes.get(0).getTypeDescription())) {
+                names.put(type, measurementTypes.get(0).getTypeDescription());
+            }
+        }
+        return names;
     }
 
     /**
@@ -4053,7 +4157,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 if (!isPdf(printed)) {
                     // a binary report that is not a PDF or an image is printed as the original file
                     HRMReport report = HRMReportParser.parseReport(loggedInInfo, hrmId);
-                    extension = report != null && StringUtils.filled(report.getFileExtension()) ? report.getFileExtension() : ".bin";
+                    extension = hrmFileExtension(report);
                     exportError.add("Warning! HRM report " + hrmId + " of Patient " + demoNo + " is not a PDF, exported as the original " + extension + " file");
                 }
                 File exportFile = PathValidationUtils.validatePath(demoNo + "_hrm_" + hrmId + extension, hrmDirectory);
@@ -4065,7 +4169,7 @@ public class DemographicExportAction42Action extends ActionSupport {
                 logger.error("Failed to print HRM report " + hrmId + " of patient " + demoNo + " to PDF: " + e.getClass().getSimpleName());
                 exportError.add("Error! HRM report " + hrmId + " of Patient " + demoNo + " could not be printed to PDF, not exported");
             } finally {
-                deleteQuietly(printed);
+                deleteRenderedFile(printed);
             }
         }
     }
@@ -4077,12 +4181,38 @@ public class DemographicExportAction42Action extends ActionSupport {
         }
     }
 
-    private void deleteQuietly(Path file) {
-        if (file == null) return;
+    /**
+     * The file extension of an HRM report's original file, with one leading dot. The HRM file may give it
+     * without the dot, such as "docx".
+     *
+     * @param report HRMReport the parsed HRM report, or null
+     * @return String the extension, such as ".docx", or ".bin" when the report names none
+     */
+    static String hrmFileExtension(HRMReport report) {
+        String extension = report == null ? null : StringUtils.noNull(report.getFileExtension()).trim();
+        if (StringUtils.empty(extension) || extension.equals(".")) return ".bin";
+        return extension.startsWith(".") ? extension : "." + extension;
+    }
+
+    /**
+     * Deletes a PDF printed to a temporary folder, if it is still there, and the empty temporary folder
+     * the printer made for it. The eForm, consultation, form and HRM printers make one folder per print.
+     *
+     * @param printed Path the printed file, or null
+     */
+    private void deleteRenderedFile(Path printed) {
+        if (printed == null) return;
         try {
-            Files.deleteIfExists(file);
+            Files.deleteIfExists(printed);
+            Path folder = printed.getParent();
+            // only the printer's own folder (NioFileManagerImpl.saveTempFile), and only when it is empty
+            if (folder != null && folder.getFileName().toString().startsWith(RENDER_TEMP_FOLDER_PREFIX)) {
+                Files.deleteIfExists(folder);
+            }
+        } catch (DirectoryNotEmptyException e) {
+            // another file is still in the folder, it is left as it is
         } catch (IOException e) {
-            logger.error("Could not delete a temporary HRM print: " + e.getClass().getSimpleName());
+            logger.error("Could not delete a temporary print: " + e.getClass().getSimpleName());
         }
     }
 
@@ -4265,10 +4395,14 @@ public class DemographicExportAction42Action extends ActionSupport {
         for (Map<String, Object> eform : eforms) {
             futures.add(executor.submit(() -> {
                 int fdid = (int) eform.get("id");
-                Path eformPDFPath = eformManager.createEformPDF(loggedInInfo, fdid);
-                File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", directory);
-                Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                return new Object[]{eform, exportFile};
+                Path eformPDFPath = eformManager.printEformPDF(loggedInInfo, fdid);
+                try {
+                    File exportFile = PathValidationUtils.validatePath(demoNo + "_eform_" + fdid + ".pdf", directory);
+                    Files.move(eformPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    return new Object[]{eform, exportFile};
+                } finally {
+                    deleteRenderedFile(eformPDFPath);
+                }
             }));
         }
         executor.shutdown();
@@ -4360,14 +4494,17 @@ public class DemographicExportAction42Action extends ActionSupport {
 
         List<Object[]> consultationRequestPDFList = new ArrayList<>(); // [consultRequest, exportFile]
         for (ConsultationRequestSearchResult consultRequest : consultRequestList) {
+            Path consultationRequestPDFPath = null;
             try {
-                Path consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
+                consultationRequestPDFPath = consultationManager.renderConsultationRequest(request, consultRequest);
                 File exportFile = PathValidationUtils.validatePath(demoNo + "_consult_" + consultRequest.getId() + ".pdf", directory);
                 Files.move(consultationRequestPDFPath, exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 consultationRequestPDFList.add(new Object[]{consultRequest, exportFile});
             } catch (Exception e) {
                 logger.error("Failed to generate consultation request PDF", e);
                 exportError.add("Error! A consultation request of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } finally {
+                deleteRenderedFile(consultationRequestPDFPath);
             }
         }
 
@@ -4439,8 +4576,9 @@ public class DemographicExportAction42Action extends ActionSupport {
         // HttpServletRequest is not thread-safe for concurrent forward() calls,
         // so patient forms must be rendered sequentially.
         for (EctFormData.PatientForm patientForm : patientForms) {
+            Path formPDFPath = null;
             try {
-                Path formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, patientForm);
+                formPDFPath = formsManager.renderFormAsPDFFromTemplate(request, patientForm);
                 // TODO: only BCAR2020, Rourke2017 and Rourke2020 have a PDF template; every other form
                 // comes back null and is left out without a line in the export log.
                 if (formPDFPath != null) {
@@ -4453,6 +4591,8 @@ public class DemographicExportAction42Action extends ActionSupport {
             } catch (Exception e) {
                 logger.error("Failed to generate patient form PDF", e);
                 exportError.add("Error! A form of Patient " + demoNo + " could not be printed to PDF, not exported");
+            } finally {
+                deleteRenderedFile(formPDFPath);
             }
         }
 
@@ -4509,6 +4649,36 @@ public class DemographicExportAction42Action extends ActionSupport {
         patientSeparateFiles.add(separateFile);
         logger.warn("Report " + separateFile.getName() + " of " + separateFile.length() + " bytes exported as a separate file, not embedded");
         exportError.add("Report \"" + separateFile.getName() + "\" is larger than 10 MB, exported as a separate file next to the patient XML");
+    }
+
+    /**
+     * Removes the characters XML does not allow: control characters other than tab, line feed and
+     * carriage return, unpaired surrogates, U+FFFE and U+FFFF. Characters above U+FFFF are kept.
+     *
+     * @param text String the text to clean
+     * @return String the text with only characters XML allows
+     */
+    static String removeInvalidXmlCharacters(String text) {
+        StringBuilder cleaned = new StringBuilder(text.length());
+        text.codePoints().filter(DemographicExportAction42Action::isXmlCharacter).forEach(cleaned::appendCodePoint);
+        return cleaned.toString();
+    }
+
+    private static boolean isXmlCharacter(int c) {
+        return c == 0x9 || c == 0xA || c == 0xD || (c >= 0x20 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0x10FFFF);
+    }
+
+    /**
+     * The start of a text, at most the given number of characters, as the CDS schema counts them.
+     * A character above U+FFFF counts once and is never cut in half.
+     *
+     * @param text String the text
+     * @param maxCharacters int the most characters to keep
+     * @return String the text, cut after maxCharacters characters
+     */
+    static String firstCharacters(String text, int maxCharacters) {
+        if (text.codePointCount(0, text.length()) <= maxCharacters) return text;
+        return text.substring(0, text.offsetByCodePoints(0, maxCharacters));
     }
 
     /**
@@ -4608,7 +4778,7 @@ public class DemographicExportAction42Action extends ActionSupport {
         }
     }
 
-    private void exportLabResult(HashMap<String, String> labMea, LaboratoryResults labResults, String demoNo) {
+    void exportLabResult(HashMap<String, String> labMea, LaboratoryResults labResults, String demoNo) {
 
         //lab test code, test name, test name reported by lab
         if (StringUtils.filled(labMea.get("identifier"))) labResults.setLabTestCode(labMea.get("identifier"));
@@ -4641,14 +4811,14 @@ public class DemographicExportAction42Action extends ActionSupport {
 		if (abnormalFlag.equals("N")) labResults.setResultNormalAbnormalFlag(cdsDt.ResultNormalAbnormalFlag.N);
 */
         //lab unit of measure
-        String measureData = StringUtils.noNull(labMea.get("measureData")).replaceAll("[^\\x09\\x0A\\x0D\\x20-\\uD7FF\\uE000-\\uFFFD]", "");
+        String measureData = removeInvalidXmlCharacters(StringUtils.noNull(labMea.get("measureData")));
         // a result value holds at most 120 characters; longer text is kept whole in TestResultsInformationReportedByTheLab
         String fullResultText = null;
         if (StringUtils.filled(measureData)) {
             LaboratoryResults.Result result = labResults.addNewResult();
-            if (measureData.length() > 120) {
+            if (measureData.codePointCount(0, measureData.length()) > LAB_RESULT_VALUE_MAX_LENGTH) {
                 fullResultText = measureData;
-                measureData = measureData.substring(0, 120);
+                measureData = firstCharacters(measureData, LAB_RESULT_VALUE_MAX_LENGTH);
                 exportError.add("Error! Result text length > 120 - truncated, full text in Test Results Information; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
             }
             result.setValue(measureData);
@@ -4656,7 +4826,12 @@ public class DemographicExportAction42Action extends ActionSupport {
             if (StringUtils.filled(measureData)) result.setUnitOfMeasure(measureData);
         }
         if (fullResultText != null) {
-            labResults.setTestResultsInformationReportedByTheLab(Util.replaceTags(fullResultText));
+            fullResultText = Util.replaceTags(fullResultText);
+            if (fullResultText.codePointCount(0, fullResultText.length()) > LAB_RESULT_INFORMATION_MAX_LENGTH) {
+                fullResultText = firstCharacters(fullResultText, LAB_RESULT_INFORMATION_MAX_LENGTH);
+                exportError.add("Error! Result text length > " + LAB_RESULT_INFORMATION_MAX_LENGTH + " - truncated in Test Results Information; Lab Test " + labResults.getLabTestCode() + " for Patient " + demoNo);
+            }
+            labResults.setTestResultsInformationReportedByTheLab(fullResultText);
         }
 
         //lab accession number

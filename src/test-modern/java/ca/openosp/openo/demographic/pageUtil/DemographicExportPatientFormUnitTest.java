@@ -128,4 +128,19 @@ class DemographicExportPatientFormUnitTest extends DemographicExportActionUnitTe
         assertThat(patientRec.sizeOfReportsArray()).isZero();
         assertThat(action.exportError).anyMatch(line -> line.contains("Forms of Patient 54 could not be read"));
     }
+
+    @Test
+    @DisplayName("should remove the printer's temporary folder of each form")
+    void shouldRemoveTemporaryFolder_whenFormIsSaved() throws Exception {
+        form("Rourke2020", 81, "2026-11-17 00:00", "2026-11-17 12:47");
+        Path printerFolder = Files.createTempDirectory(tmpDir, "tempPDF");
+        when(DemographicExportAction42Action.formsManager.renderFormAsPDFFromTemplate(any(), any(PatientForm.class)))
+                .thenReturn(Files.write(printerFolder.resolve("Rourke2020_81.pdf"), "%PDF-1.4".getBytes()));
+        File exportFolder = Files.createDirectories(tmpDir.resolve("patientForms")).toFile();
+
+        action.formsToPDF(loggedInInfo, "54", exportFolder);
+
+        assertThat(new File(exportFolder, "54_form_Rourke2020_81.pdf")).isFile();
+        assertThat(printerFolder).doesNotExist();
+    }
 }

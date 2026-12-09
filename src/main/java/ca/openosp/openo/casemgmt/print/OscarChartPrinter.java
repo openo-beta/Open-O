@@ -64,6 +64,7 @@ import ca.openosp.openo.commn.model.Demographic;
 import ca.openosp.openo.commn.model.DemographicCust;
 import ca.openosp.openo.commn.model.DemographicExt;
 import ca.openosp.openo.commn.model.Drug;
+import ca.openosp.openo.commn.model.Measurement;
 import ca.openosp.openo.commn.model.Dxresearch;
 import ca.openosp.openo.commn.model.PharmacyInfo;
 import ca.openosp.openo.commn.model.Prevention;
@@ -725,6 +726,36 @@ public class OscarChartPrinter {
         int row = 0;
         for(Prevention prevention:preventions) {
             addDataRow(table, row++, prevention.getPreventionType(), formatDate(prevention.getPreventionDate()));
+        }
+        document.add(table);
+    }
+
+    /**
+     * Prints the care elements (measurements such as blood pressure, weight or smoking status) as a table.
+     * Nothing is printed when the list is empty.
+     *
+     * @param measurements List&lt;Measurement&gt; the measurements to print, in the order given
+     * @param typeNames Map&lt;String, String&gt; the name of each measurement type by its code, such as "Blood Pressure" for "BP"
+     * @throws DocumentException if the table cannot be added to the PDF
+     */
+    public void printCareElements(List<Measurement> measurements, Map<String, String> typeNames) throws DocumentException {
+        if(measurements == null || measurements.isEmpty()) {
+            return;
+        }
+
+        addSectionHeading("Care Elements");
+
+        PdfPTable table = createDataTable(new float[] {26f, 18f, 18f, 13f, 25f}, "Care Element", "Value", "Instructions", "Date Observed", "Comments");
+        int row = 0;
+        for(Measurement measurement : measurements) {
+            String type = nvl(measurement.getType());
+            String name = typeNames != null ? typeNames.get(type) : null;
+            addDataRow(table, row++,
+                    isBlank(name) || name.equals(type) ? type : name + " (" + type + ")",
+                    measurement.getDataField(),
+                    measurement.getMeasuringInstruction(),
+                    formatDate(measurement.getDateObserved()),
+                    measurement.getComments());
         }
         document.add(table);
     }

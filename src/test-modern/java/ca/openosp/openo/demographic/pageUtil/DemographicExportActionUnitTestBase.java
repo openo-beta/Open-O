@@ -1,5 +1,7 @@
 package ca.openosp.openo.demographic.pageUtil;
 
+import ca.openosp.openo.commn.dao.MeasurementDao;
+import ca.openosp.openo.commn.dao.MeasurementTypeDao;
 import ca.openosp.openo.casemgmt.service.CaseManagementManager;
 import ca.openosp.openo.commn.dao.DemographicArchiveDao;
 import ca.openosp.openo.commn.dao.DemographicContactDao;
@@ -61,6 +63,8 @@ abstract class DemographicExportActionUnitTestBase extends OpenOUnitTestBase {
         createAndRegisterMock(CaseManagementNoteDAO.class);
         createAndRegisterMock(LabManager.class);
         createAndRegisterMock(ProviderManager2.class);
+        createAndRegisterMock(MeasurementDao.class);
+        createAndRegisterMock(MeasurementTypeDao.class);
         ActionContext.of(new HashMap<String, Object>()).bind();
 
         action = new DemographicExportAction42Action();

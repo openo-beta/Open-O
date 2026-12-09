@@ -24,6 +24,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
@@ -124,5 +125,29 @@ class DemographicExportConsultationUnitTest extends DemographicExportActionUnitT
 
         assertThat(patientRec.sizeOfReportsArray()).isZero();
         assertThat(action.exportError).anyMatch(line -> line.contains("Consultation requests of Patient 54 could not be read"));
+    }
+
+    @Test
+    @DisplayName("should remove the printer's temporary folder of each consultation, printed or not")
+    void shouldRemoveTemporaryFolder_whenConsultationIsSavedOrFails() throws Exception {
+        consult(null, 12, "Cardiology");
+        consult(null, 13, "Neurology");
+        Path savedFolder = Files.createTempDirectory(tmpDir, "tempPDF");
+        Path failedFolder = Files.createTempDirectory(tmpDir, "tempPDF");
+        doAnswer(call -> {
+            ConsultationRequestSearchResult consult = call.getArgument(1);
+            Path folder = consult.getId() == 12 ? savedFolder : failedFolder;
+            return Files.write(folder.resolve("temporaryPDF1.pdf"), "%PDF-1.4".getBytes());
+        }).when(DemographicExportAction42Action.consultationManager).renderConsultationRequest(any(), any());
+        // the second consultation cannot be saved: its file name is taken by a folder
+        File exportFolder = Files.createDirectories(tmpDir.resolve("consultationRequests")).toFile();
+        Files.createDirectories(exportFolder.toPath().resolve("54_consult_13.pdf").resolve("taken"));
+
+        action.consultRequestToPDF(loggedInInfo, "54", exportFolder);
+
+        assertThat(new File(exportFolder, "54_consult_12.pdf")).isFile();
+        assertThat(savedFolder).doesNotExist();
+        assertThat(failedFolder).doesNotExist();
+        assertThat(action.exportError).containsExactly("Error! A consultation request of Patient 54 could not be printed to PDF, not exported");
     }
 }
