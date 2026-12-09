@@ -333,6 +333,8 @@ class DemographicExportPdfPackagingUnitTest extends DemographicExportActionUnitT
         action.pgpReady = "Yes";
         String[] result = new String[1];
         boolean[] stillInterrupted = new boolean[1];
+        // Util reads a mocked bean when the class loads; the mock only works on this thread, so load Util here, not in the export thread
+        Class.forName(Util.class.getName(), true, Util.class.getClassLoader());
         Thread export = new Thread(() -> {
             try {
                 result[0] = action.zipAndDownloadPdfExport(null, exportDir.toString(), "John_Doe_1_15011980", "", "");

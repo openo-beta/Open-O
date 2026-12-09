@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -110,6 +111,20 @@ class DemographicExportCareElementsUnitTest extends DemographicExportActionUnitT
 
         // HGB and a measurement without a type are not CDS care elements; a weight in lbs and an episode count that is not a number are left out of the XML too
         assertThat(careElements).extracting(Measurement::getId).containsExactly(3, 2, 5, 7, 1);
+    }
+
+    @Test
+    @DisplayName("should look up a type without a description once and use its code as the name")
+    void shouldLookUpTypeOnce_whenTypeHasNoDescription() throws Exception {
+        // HT has no description in this test
+        measurement(1, "HT", "170", "in cm", "2025-01-01", "");
+        measurement(2, "HT", "171", "in cm", "2025-02-01", "");
+        measurement(3, "HT", "172", "in cm", "2025-03-01", "");
+
+        Map<String, String> names = action.measurementTypeNames(measurements);
+
+        assertThat(names).containsEntry("HT", "HT");
+        verify(DemographicExportAction42Action.measurementTypeDao, times(1)).findByType("HT");
     }
 
     @Test

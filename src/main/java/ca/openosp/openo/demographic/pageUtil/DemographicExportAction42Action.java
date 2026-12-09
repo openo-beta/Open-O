@@ -4056,9 +4056,9 @@ public class DemographicExportAction42Action extends ActionSupport {
      * The name of each measurement type in the list, such as "Blood Pressure" for "BP".
      *
      * @param measurements List&lt;Measurement&gt; the measurements
-     * @return Map&lt;String, String&gt; the type description by type code; a type without one is left out
+     * @return Map&lt;String, String&gt; the type description by type code; a type without one has its code as the name
      */
-    private Map<String, String> measurementTypeNames(List<Measurement> measurements) {
+    Map<String, String> measurementTypeNames(List<Measurement> measurements) {
         Map<String, String> names = new HashMap<>();
         for (Measurement measurement : measurements) {
             String type = measurement.getType();
@@ -4066,6 +4066,9 @@ public class DemographicExportAction42Action extends ActionSupport {
             List<MeasurementType> measurementTypes = measurementTypeDao.findByType(type);
             if (!measurementTypes.isEmpty() && StringUtils.filled(measurementTypes.get(0).getTypeDescription())) {
                 names.put(type, measurementTypes.get(0).getTypeDescription());
+            } else {
+                // the code is kept as the name, so the type is looked up only once
+                names.put(type, type);
             }
         }
         return names;

@@ -33,6 +33,8 @@ class EformDataManagerPrintUnitTest extends OpenOUnitTestBase {
 
     @BeforeEach
     void setUpManager() {
+        // ConvertToEdoc reads this bean when the class loads; without it the class fails to load for every later test in the run
+        createAndRegisterMock(NioFileManager.class);
         securityInfoManager = mock(SecurityInfoManager.class);
         eFormDataDao = mock(EFormDataDao.class);
         manager = new EformDataManagerImpl();
@@ -47,7 +49,8 @@ class EformDataManagerPrintUnitTest extends OpenOUnitTestBase {
     @DisplayName("should print the eForm for a user who may only read eForms")
     void shouldPassPrivilegeCheck_whenUserMayReadEforms() {
         // the eForm itself is not found here, so printing stops after the privilege check
-        assertThatThrownBy(() -> manager.printEformPDF(loggedInInfo, 7)).hasMessageNotContaining("missing required sec object");
+        // an Error here would mean a class failed to load, not that printing went past the privilege check
+        assertThatThrownBy(() -> manager.printEformPDF(loggedInInfo, 7)).isInstanceOf(Exception.class).hasMessageNotContaining("missing required sec object");
         verify(eFormDataDao).find(7);
     }
 

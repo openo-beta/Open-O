@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
@@ -63,6 +65,8 @@ class UtilZipFilesUnitTest extends OpenOUnitTestBase {
 
     @Test
     @DisplayName("should close the zip and the files it opened when a file cannot be read")
+    // counts the open files in /proc/self/fd, which only Linux has
+    @EnabledOnOs(OS.LINUX)
     void shouldCloseEveryFile_whenAFileCannotBeRead() throws Exception {
         File chart = Files.write(dir.resolve("chart.pdf"), "%PDF chart".getBytes(StandardCharsets.US_ASCII)).toFile();
         // a folder in the file list cannot be read as a file
