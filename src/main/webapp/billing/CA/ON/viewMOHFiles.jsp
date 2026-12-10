@@ -42,9 +42,14 @@
             var form = document.getElementById("form");
             document.getElementById("filename").value = filename;
             var fileType = filename.substring(0, 1).toUpperCase();
-            if (filename.substring(filename.length - 4).toLowerCase() == ".zip") {
+            var extension = filename.substring(filename.length - 4).toLowerCase();
+            if (extension == ".zip") {
                 var r = alert("Please unzip " + filename + " before processing.");
                 location.href = "<%= request.getContextPath() %>/billing/CA/ON/viewMOHFiles.jsp";
+                return;
+            } else if (extension == ".pdf") {
+                // Before the first-letter checks: a P/S-named PDF would otherwise go to the text RA importer
+                location.href = "<%= request.getContextPath() %>/servlet/BackupDownload?filename=" + encodeURIComponent(filename);
                 return;
             } else if (fileType == "P" || fileType == "S") {
                 form.action = "<%= request.getContextPath() %>/servlet/ca.openosp.DocumentUploadServlet";
