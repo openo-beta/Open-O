@@ -253,4 +253,9 @@ public class NoteDisplayIntegrator implements NoteDisplay {
     public boolean isEmailNote() {
         return false;
     }
+
+    @Override
+    public boolean isFaxNote() {
+        return false;
+    }
 }

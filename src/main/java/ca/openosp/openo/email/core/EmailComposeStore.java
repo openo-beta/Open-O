@@ -44,11 +44,13 @@ import ca.openosp.openo.commn.model.EmailLog.TransactionType;
  * patient, eForm and attachments stored under that key, so a second compose page, or viewing an
  * old email from the eChart, can never change what another page sends. Send and Cancel remove the
  * entry, so the same page cannot send twice. A send that fails puts the entry back, so the user can
- * press Send again. A refresh of the compose page keeps the entry.
+ * press Send again. Refreshing an eForm compose page keeps its entry, since the key is in its URL. A
+ * resend or document page stores a new entry each time it opens, and the old one waits to be dropped.
  * <p>
  * Entries that are never sent or cancelled are dropped once more than {@value #MAX_ENTRIES} are
- * waiting, or when the user logs out. Viewed or resent old emails go first, the least recently used
- * of them, because they can be opened again and a half-written eForm email cannot.
+ * waiting, or when the user logs out. Viewed or resent old emails and document emails go first, the
+ * least recently used of them, because they can be opened again and a half-written eForm email cannot.
+ * The page just opened is never the one dropped.
  * <p>
  * Nothing here survives a Tomcat restart: the store is not serializable, so Tomcat drops it
  * when it saves sessions, and an email page opened before the restart is refused on Send.
@@ -66,8 +68,8 @@ public final class EmailComposeStore {
     /**
      * What one compose page shows and may send.
      *
-     * @param settings EmailAttachmentSettings the eForm email settings, null when resending an old email
-     * @param transactionType TransactionType EFORM for an eForm email, DIRECT for a resend
+     * @param settings EmailAttachmentSettings the eForm email settings, null for a resend or a document email
+     * @param transactionType TransactionType EFORM for an eForm email, DIRECT for a resend, DOCUMENT for a document
      * @param demographicNo String the patient the email is for
      * @param fdid String the eForm data id, empty when the email is not from an eForm
      * @param attachments List&lt;EmailAttachment&gt; the attachments shown on the compose page
@@ -113,6 +115,19 @@ public final class EmailComposeStore {
      */
     public static String putDirect(HttpSession session, int demographicNo, List<EmailAttachment> attachments) {
         return put(session, new Entry(null, TransactionType.DIRECT, String.valueOf(demographicNo), "", new ArrayList<>(attachments)));
+    }
+
+    /**
+     * Stores a patient document opened for emailing from the document view.
+     *
+     * @param session HttpSession the logged in user's session
+     * @param demographicNo int the patient the document is filed to
+     * @param attachments List&lt;EmailAttachment&gt; the document, as shown on the compose page
+     * @return String the key to put on the compose page
+     * @since 2026-11-25
+     */
+    public static String putDocument(HttpSession session, int demographicNo, List<EmailAttachment> attachments) {
+        return put(session, new Entry(null, TransactionType.DOCUMENT, String.valueOf(demographicNo), "", new ArrayList<>(attachments)));
     }
 
     /**
@@ -217,8 +232,10 @@ public final class EmailComposeStore {
                     return false;
                 }
                 Iterator<EmailComposeStore.Entry> pages = values().iterator();
-                while (pages.hasNext()) {
-                    if (pages.next().transactionType() == TransactionType.DIRECT) {
+                // Every page but the newest, which was just opened and is last
+                for (int older = size() - 1; older > 0; older--) {
+                    // Only a half-written eForm email can't be opened again
+                    if (pages.next().transactionType() != TransactionType.EFORM) {
                         pages.remove();
                         return false;
                     }
