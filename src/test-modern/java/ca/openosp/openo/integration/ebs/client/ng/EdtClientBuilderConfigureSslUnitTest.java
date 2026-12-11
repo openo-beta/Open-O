@@ -73,7 +73,23 @@ class EdtClientBuilderConfigureSslUnitTest {
     }
 
     @Test
-    @DisplayName("should keep CN check disabled and trust-all manager on existing parameters")
+    @DisplayName("should keep hostname verification and default trust managers")
+    void shouldKeepHostnameVerificationAndDefaultTrust_whenConfiguringConduit() {
+        // Given
+        when(conduit.getTlsClientParameters()).thenReturn(null);
+
+        // When
+        EdtClientBuilder.configureSsl(conduit);
+
+        // Then
+        TLSClientParameters tls = captureTlsParameters();
+        assertThat(tls.isDisableCNCheck()).isFalse();
+        // Null trust managers make CXF fall back to the JVM default trust store
+        assertThat(tls.getTrustManagers()).isNull();
+    }
+
+    @Test
+    @DisplayName("should reuse TLS parameters already set on the conduit")
     void shouldReuseExistingParameters_whenConduitAlreadyHasTlsParameters() {
         // Given
         TLSClientParameters existing = new TLSClientParameters();
@@ -83,12 +99,7 @@ class EdtClientBuilderConfigureSslUnitTest {
         EdtClientBuilder.configureSsl(conduit);
 
         // Then
-        TLSClientParameters tls = captureTlsParameters();
-        assertThat(tls).isSameAs(existing);
-        assertThat(tls.isDisableCNCheck()).isTrue();
-        assertThat(tls.getTrustManagers())
-                .hasSize(1)
-                .hasOnlyElementsOfType(EdtClientBuilder.TrustAllManager.class);
+        assertThat(captureTlsParameters()).isSameAs(existing);
     }
 
     @Test
