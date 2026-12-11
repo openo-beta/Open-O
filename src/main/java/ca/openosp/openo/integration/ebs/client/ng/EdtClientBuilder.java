@@ -156,7 +156,7 @@ public class EdtClientBuilder {
         T port = newDelegate(clientClass);
 
         Client client = ClientProxy.getClient(port);
-        // Set up SSL trust-all if needed
+        // Use default certificate trust and hostname verification
         configureSsl((HTTPConduit) client.getConduit());
 
         // Add sec interceptors
