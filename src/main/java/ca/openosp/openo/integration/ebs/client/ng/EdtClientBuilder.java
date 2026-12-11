@@ -2,7 +2,6 @@ package ca.openosp.openo.integration.ebs.client.ng;
 
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -10,7 +9,6 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import javax.net.ssl.X509TrustManager;
 import javax.xml.namespace.QName;
 import javax.xml.soap.SOAPElement;
 import javax.xml.soap.SOAPFactory;
@@ -344,6 +342,8 @@ public class EdtClientBuilder {
 
     /**
      * Configures SSL/TLS parameters on the HTTPConduit used for MCEDT and HCV.
+     * The server certificate is validated against the JVM default trust store and the
+     * hostname is verified.
      *
      * @param conduit HTTPConduit the CXF HTTP conduit to configure
      */
@@ -352,8 +352,6 @@ public class EdtClientBuilder {
         if (tls == null) {
             tls = new TLSClientParameters();
         }
-        tls.setDisableCNCheck(true);
-        tls.setTrustManagers(new X509TrustManager[]{new TrustAllManager()});
         conduit.setTlsClientParameters(tls);
     }
 
@@ -368,15 +366,6 @@ public class EdtClientBuilder {
      */
     public void setClientKeystoreFilename(String filename) {
         this.clientKeystore = filename;
-    }
-
-    /**
-     * Trust manager implementation that accepts all certificates.
-     */
-    public static class TrustAllManager implements X509TrustManager {
-        @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-        @Override public void checkClientTrusted(X509Certificate[] chain, String authType) { /* no-op */ }
-        @Override public void checkServerTrusted(X509Certificate[] chain, String authType) { /* no-op */ }
     }
 
     /**
