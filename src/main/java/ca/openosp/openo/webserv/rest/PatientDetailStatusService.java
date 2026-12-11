@@ -108,26 +108,27 @@ public class PatientDetailStatusService extends AbstractServiceImpl {
     @GET
     @Path("/validateHC")
     public HCValidationResult validateHC(@QueryParam("hin") String healthCardNo, @QueryParam("ver") String versionCode) {
-        HCValidator validator = HCValidationFactory.getHCValidator();
         HCValidationResult result = null;
 
-        if (validator.getClass().equals(OnlineHCValidator.class)) {
-            HCValidator simpleValidator = HCValidationFactory.getSimpleValidator();
-            result = simpleValidator.validate(healthCardNo, versionCode);
+        try {
+            HCValidator validator = HCValidationFactory.getHCValidator();
 
-            if (result.isValid()) result = null;
-        }
+            if (validator.getClass().equals(OnlineHCValidator.class)) {
+                HCValidator simpleValidator = HCValidationFactory.getSimpleValidator();
+                result = simpleValidator.validate(healthCardNo, versionCode);
 
-        if (result == null) {
-            try {
-                result = validator.validate(healthCardNo, versionCode);
-            } catch (Exception ex) {
-                logger.error("Error doing HCValidation", ex);
-                // Return a result rather than null: a null body becomes an empty 204 response,
-                // which the Master Record page treats as success and silently ignores.
-                result = new HCValidationResult();
-                result.setResponseDescription("Unable to validate the health card. Please try again or contact your administrator.");
+                if (result.isValid()) result = null;
             }
+
+            if (result == null) {
+                result = validator.validate(healthCardNo, versionCode);
+            }
+        } catch (Exception ex) {
+            logger.error("Error doing HCValidation", ex);
+            // Return a result rather than null: a null body becomes an empty 204 response,
+            // which the Master Record page treats as success and silently ignores.
+            result = new HCValidationResult();
+            result.setResponseDescription("Unable to validate the health card. Please try again or contact your administrator.");
         }
 
         if (result != null && result.getResponseDescription() == null) {
