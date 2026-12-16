@@ -47,8 +47,6 @@ import ca.openosp.openo.documentManager.ConvertToEdoc.DocumentType;
  */
 public class FormTransportContainer {
 
-    private HttpServletResponseWrapper responseWrapper;
-
     private HttpServletRequestWrapper requestWrapper;
     private final static DocumentType documentType = DocumentType.form;
     private final String HTML;
@@ -67,7 +65,7 @@ public class FormTransportContainer {
     public FormTransportContainer(HttpServletResponse response,
                                   HttpServletRequest request, final String formPath) throws ServletException, IOException {
 
-        responseWrapper = new HttpServletResponseWrapper(response) {
+        HttpServletResponseWrapper responseWrapper = new HttpServletResponseWrapper(response) {
             private final StringWriter stringWriter = new StringWriter();
 
             @Override

@@ -103,6 +103,16 @@ public interface ConsultationManager {
 
     public Path renderConsultationForm(HttpServletRequest request) throws PDFGenerationException;
 
+    /**
+     * Prints a consultation request to a temporary PDF.
+     *
+     * @param request HttpServletRequest the current request, used to read the logged in user
+     * @param consultRequest ConsultationRequestSearchResult the consultation request to print
+     * @return Path the temporary PDF file
+     * @throws PDFGenerationException if the PDF cannot be created
+     */
+    Path renderConsultationRequest(HttpServletRequest request, ConsultationRequestSearchResult consultRequest) throws PDFGenerationException;
+
     public List<EctFormData.PatientForm> getAttachedForms(LoggedInInfo loggedInInfo, int consultRequestId, int demographicNo);
 
     public List<EFormData> getAttachedEForms(String requestId);

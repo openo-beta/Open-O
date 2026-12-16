@@ -176,6 +176,21 @@ public class DemographicData {
         return demographic;
     }
 
+    /**
+     * Returns the alert text of a patient.
+     *
+     * @param demographicNo String the patient number
+     * @return String the alert, or an empty string when there is none
+     */
+    public String getDemographicAlerts(String demographicNo) {
+        String retval = "";
+        DemographicCust demographicCust = demographicCustDao.find(Integer.parseInt(demographicNo));
+        if (demographicCust != null && demographicCust.getAlert() != null) {
+            retval = demographicCust.getAlert();
+        }
+        return retval;
+    }
+
     public String getDemographicNotes(String demographicNo) {
         String retval = "";
         DemographicCust demographicCust = demographicCustDao.find(Integer.parseInt(demographicNo));

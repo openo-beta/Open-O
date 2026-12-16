@@ -1,6 +1,7 @@
 package ca.openosp.openo.hospitalReportManager.xsd;
 
 import javax.xml.bind.annotation.XmlEnum;
+import javax.xml.bind.annotation.XmlEnumValue;
 import javax.xml.bind.annotation.XmlType;
 
 /*
@@ -9,7 +10,9 @@ import javax.xml.bind.annotation.XmlType;
 @XmlType(name="reportFormat")
 @XmlEnum
 public enum ReportFormat {
+    @XmlEnumValue("Text")
     TEXT("Text"),
+    @XmlEnumValue("Binary")
     BINARY("Binary");
 
     private final String value;

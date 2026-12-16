@@ -2,15 +2,33 @@
 
 package ca.openosp.openo.managers;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.stream.Collectors;
+
+import net.sf.jasperreports.engine.JREmptyDataSource;
+import net.sf.jasperreports.engine.JRException;
+import net.sf.jasperreports.engine.JasperCompileManager;
+import net.sf.jasperreports.engine.JasperFillManager;
+import net.sf.jasperreports.engine.JasperPrint;
+import net.sf.jasperreports.engine.JasperReport;
+import net.sf.jasperreports.engine.export.JRPdfExporter;
+import net.sf.jasperreports.export.SimpleExporterInput;
+import net.sf.jasperreports.export.SimpleOutputStreamExporterOutput;
 
 import org.apache.logging.log4j.Logger;
 import ca.openosp.openo.commn.dao.EFormDao;
@@ -25,11 +43,16 @@ import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.utility.PDFGenerationException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Service;
 
 import ca.openosp.openo.documentManager.ConvertToEdoc;
 import ca.openosp.openo.documentManager.EDoc;
+import ca.openosp.openo.form.FrmRecord;
+import ca.openosp.openo.form.FrmRecordFactory;
 import ca.openosp.openo.form.util.FormTransportContainer;
+import ca.openosp.openo.form.util.LanguageUtil;
 import ca.openosp.openo.log.LogAction;
 import ca.openosp.openo.encounter.data.EctFormData;
 import ca.openosp.openo.encounter.data.EctFormData.PatientForm;
@@ -62,6 +85,9 @@ public class FormsManagerImpl implements FormsManager {
 
     @Autowired
     private SecurityInfoManager securityInfoManager;
+
+    @Autowired
+    private NioFileManager nioFileManager;
 
 
     /**
@@ -310,6 +336,101 @@ public class FormsManagerImpl implements FormsManager {
             throw new PDFGenerationException("Error Details: Form [" + formTransportContainer.getFormName() + "] could not be converted into a PDF", e);
         }
         return path;
+    }
+
+    @Override
+    public Path renderFormAsPDFFromTemplate(HttpServletRequest request, PatientForm form) throws PDFGenerationException {
+        LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_form", SecurityInfoManager.READ, null)) {
+            throw new RuntimeException("missing required sec object (_form)");
+        }
+        String formName = form.getFormName();
+
+        String formTableName = form.getTable();
+        String formId = form.getFormId();
+        String demographicNo = form.getDemoNo();
+        String formRecordName = formTableName.replace("form", "");
+        String fileName = formName + "_" + demographicNo + "_" + new Date().getTime() + ".pdf";
+
+        FrmRecord formRecord = new FrmRecordFactory().factory(formRecordName);
+        Path pdfPath = null;
+        switch (formRecordName) {
+            case "BCAR2020":
+                pdfPath = generateJasperForm(loggedInInfo, formRecord, "/oscar/form/bcar2020/", fileName, formId, demographicNo);
+                break;
+            case "Rourke2017":
+                pdfPath = generateJasperForm(loggedInInfo, formRecord, "/oscar/form/rourke2017/", fileName, formId, demographicNo);
+                break;
+            case "Rourke2020":
+                pdfPath = generateJasperForm(loggedInInfo, formRecord, "/oscar/form/rourke2020/", fileName, formId, demographicNo);
+                break;
+//			default : pdfPath = renderForm(request, response, form);
+            // = "/oscar/form/prop/";
+        }
+
+        return pdfPath;
+    }
+
+    /**
+     * Generates a Jasper report PDF file by compiling, filling, and exporting .jrxml report templates.
+     *
+     * @param loggedInInfo LoggedInInfo the information about the currently logged-in user
+     * @param formRecord FrmRecord details about the form record, used for fetching report data
+     * @param resourcePath String the path to the directory containing the .jrxml templates and associated resources
+     * @param fileName String the desired name of the generated PDF file
+     * @param formId String the unique identifier of the form
+     * @param demographicNo String the demographic number for which the form is being generated
+     * @return Path the generated PDF file, or null if an error occurs while listing the resources
+     * @throws RuntimeException if an exception occurs during report compilation, filling, or exporting
+     */
+    private Path generateJasperForm(LoggedInInfo loggedInInfo, FrmRecord formRecord, String resourcePath,
+                                    String fileName, String formId, String demographicNo) {
+
+        ClassLoader cl = getClass().getClassLoader();
+
+        // get a list of pages to print from the given resource path.
+        List<String> jrxmlFiles;
+        try {
+            PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+            Resource[] resources = resolver.getResources("classpath*:" + resourcePath + "*.jrxml");
+            jrxmlFiles = Arrays.stream(resources)
+                    .map(Resource::getFilename)
+                    .filter(Objects::nonNull)
+                    .sorted()
+                    .collect(Collectors.toList());
+        } catch (IOException e) {
+            logger.error("Could not list jrxml resources at " + resourcePath, e);
+            return null;
+        }
+
+        try (ByteArrayOutputStream os = new ByteArrayOutputStream()) {
+            List<JasperPrint> pages = new ArrayList<>();
+
+            for (String jrxmlFile : jrxmlFiles) {
+                String pageImage = resourcePath + jrxmlFile.replace(".jrxml", ".png");
+                String reportUri = resourcePath + jrxmlFile;
+
+                // TODO: BCAR2020 keeps the data of each page apart, but this loads page 1 only, so
+                // pages 2-5 print blank. Pass the page number of the jrxml file (BCAR2020_pg3.jrxml = 3).
+                Properties recordData = formRecord.getFormRecord(loggedInInfo, Integer.parseInt(demographicNo), Integer.parseInt(formId));
+                recordData.setProperty("background_image", cl.getResource(pageImage).toString());
+                recordData.setProperty("s_languagePreferred", LanguageUtil.getLanguage(recordData.getProperty("s_languagePreferred", "")));
+
+                JasperReport report = JasperCompileManager.compileReport(cl.getResource(reportUri).toURI().getPath());
+                JasperPrint jasperPrint = JasperFillManager.fillReport(report, (Map) recordData, new JREmptyDataSource());
+
+                pages.add(jasperPrint);
+            }
+
+            JRPdfExporter exporter = new JRPdfExporter();
+            exporter.setExporterInput(SimpleExporterInput.getInstance(pages));
+            exporter.setExporterOutput(new SimpleOutputStreamExporterOutput(os));
+            exporter.exportReport();
+
+            return nioFileManager.saveTempFile(fileName, os);
+        } catch (URISyntaxException | IOException | JRException | SQLException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private FormTransportContainer getFormTransportContainer(HttpServletRequest request, HttpServletResponse response,

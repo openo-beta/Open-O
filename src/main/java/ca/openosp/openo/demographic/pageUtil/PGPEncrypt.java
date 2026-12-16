@@ -30,6 +30,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.util.concurrent.TimeUnit;
 
 import ca.openosp.openo.utility.MiscUtils;
 
@@ -40,10 +41,14 @@ import ca.openosp.openo.util.StringUtils;
  * @author Ronnie Cheng
  */
 public class PGPEncrypt {
+    // a PGP program that never ends would keep the export page waiting forever
+    static final long ENCRYPT_TIMEOUT_MILLIS = TimeUnit.MINUTES.toMillis(60);
+
     String bin;
     String cmd;
     String key;
     String env;
+    long encryptTimeoutMillis = ENCRYPT_TIMEOUT_MILLIS;
 
     public PGPEncrypt() {
         OscarProperties op = OscarProperties.getInstance();
@@ -124,8 +129,20 @@ public class PGPEncrypt {
 
         try {
             Process proc = rt.exec(cmd, env, dir);
-            int ecode = proc.waitFor();
-            if (ecode == 0) return true;
+            boolean finished;
+            try {
+                finished = proc.waitFor(encryptTimeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                // the export stops, so the PGP program is stopped too
+                proc.destroyForcibly();
+                throw e;
+            }
+            if (!finished) {
+                proc.destroyForcibly();
+                MiscUtils.getLogger().error("Error! PGP encryption did not finish within " + TimeUnit.MILLISECONDS.toMinutes(encryptTimeoutMillis) + " minutes, stopped");
+                return false;
+            }
+            if (proc.exitValue() == 0) return true;
 
         } catch (IOException ex) {
             MiscUtils.getLogger().error("Error", ex);

@@ -1,6 +1,7 @@
 package ca.openosp.openo.hospitalReportManager.xsd;
 
 import javax.xml.bind.annotation.XmlEnum;
+import javax.xml.bind.annotation.XmlEnumValue;
 import javax.xml.bind.annotation.XmlType;
 
 /*
@@ -9,9 +10,13 @@ import javax.xml.bind.annotation.XmlType;
 @XmlType(name="reportMedia")
 @XmlEnum
 public enum ReportMedia {
+    @XmlEnumValue("Email")
     EMAIL("Email"),
+    @XmlEnumValue("Download")
     DOWNLOAD("Download"),
+    @XmlEnumValue("Portable Media")
     PORTABLE_MEDIA("Portable Media"),
+    @XmlEnumValue("Hardcopy")
     HARDCOPY("Hardcopy");
 
     private final String value;

@@ -36,6 +36,19 @@ public interface EformDataManager {
      */
     public Path createEformPDF(LoggedInInfo loggedInInfo, int fdid) throws PDFGenerationException;
 
+    /**
+     * Prints an eForm as PDF in a temp directory for a user who may read eForms, for example to export it.
+     * Unlike {@link #createEformPDF(LoggedInInfo, int)} it does not need the eForm update privilege.
+     * The caller deletes the temp file when finished.
+     *
+     * @param loggedInInfo LoggedInInfo the user printing the eForm
+     * @param fdid int the eForm data id
+     * @return Path the temporary PDF
+     * @throws PDFGenerationException if the eForm cannot be printed
+     * @throws RuntimeException if the user may not read eForms
+     */
+    public Path printEformPDF(LoggedInInfo loggedInInfo, int fdid) throws PDFGenerationException;
+
 
     /**
      * Get all current eForms by demographic number but do not include the HTML data.

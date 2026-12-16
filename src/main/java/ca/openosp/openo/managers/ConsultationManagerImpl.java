@@ -676,6 +676,13 @@ public class ConsultationManagerImpl implements ConsultationManager {
     }
 
     @Override
+    public Path renderConsultationRequest(HttpServletRequest request, ConsultationRequestSearchResult consultRequest) throws PDFGenerationException {
+        checkPrivilege(LoggedInInfo.getLoggedInInfoFromSession(request), SecurityInfoManager.READ);
+        request.setAttribute("reqId", consultRequest.getId().toString());
+        return renderConsultationForm(request);
+    }
+
+    @Override
     public List<EctFormData.PatientForm> getAttachedForms(LoggedInInfo loggedInInfo, int consultRequestId, int demographicNo) {
         List<ConsultDocs> attachedForms = getAttachedDocumentsByType(loggedInInfo, consultRequestId, ConsultDocs.DOCTYPE_FORM);
         List<EctFormData.PatientForm> filteredForms = new ArrayList<>(attachedForms.size());
