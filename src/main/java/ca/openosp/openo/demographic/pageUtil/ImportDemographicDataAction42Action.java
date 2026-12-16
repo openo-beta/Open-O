@@ -106,6 +106,7 @@ import ca.openosp.openo.demographic.data.DemographicRelationship;
 import ca.openosp.openo.encounter.data.EctProgram;
 import ca.openosp.openo.encounter.oscarMeasurements.data.ImportExportMeasurements;
 import ca.openosp.openo.lab.FileUploadCheck;
+import ca.openosp.openo.lab.ca.all.Hl7textResultsData;
 import ca.openosp.openo.lab.ca.all.upload.HandlerClassFactory;
 import ca.openosp.openo.lab.ca.all.upload.handlers.MessageHandler;
 import ca.openosp.openo.lab.ca.all.util.Utilities;
@@ -181,6 +182,11 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final Pattern DURATION = Pattern.compile("(\\d{1,4})\\s*(hours?|days?|weeks?|months?|years?)?", Pattern.CASE_INSENSITIVE);
     private String currentDirectory;
     private List<Path> validXmlFileList = Collections.emptyList();
+
+    /**
+     * The chart each imported file went into, by file path, so the contact pass links contacts to that same chart.
+     */
+    private Map<String, Integer> importedChartByFile = new HashMap<>();
 
     String admProviderNo = null;
     Demographic demographic = null;
@@ -480,6 +486,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         this.matchProviderNames = matchProviderNames;
         this.programId = programId;
         validXmlFileList = new ArrayList<>();
+        importedChartByFile = new HashMap<>();
 
         ArrayList<String> warnings = new ArrayList<>();
         ArrayList<String[]> logs = new ArrayList<>();
@@ -842,6 +849,9 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             throw e;
         }
         importNo++;
+        if (StringUtils.filled(demographicNo)) {
+            importedChartByFile.put(xmlFile.toString(), Integer.valueOf(demographicNo));
+        }
         demographic = null;
         demographicNo = null;
         validXmlFileList.add(xmlFile);
@@ -960,25 +970,32 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             hin = StringUtils.noNull(healthCard.getNumber());
         }
 
-        //Check duplicate
-        ArrayList<Demographic> demodup = null;
-        if (StringUtils.filled(hin)) {
-            demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
+        // the contacts belong to the chart this file was imported into; other files look the patient up
+        Demographic patient;
+        Integer importedChart = importedChartByFile.get(xmlFile);
+        if (importedChart != null) {
+            patient = demographicManager.getDemographic(loggedInInfo, importedChart);
         } else {
-            demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
-        }
-        if (demodup.isEmpty()) {
-            logger.info("patient to add contact to not found");
-            warnings.add("Patient contact not found: " + lastName + ", " + firstName + " (" + birthDate + ")");
-            return;
-        }
-        if (demodup.size() > 1) {
-            logger.info("found multiple patients to add contact to");
-            warnings.add("Multiple patients found for contact: " + lastName + ", " + firstName + " (" + birthDate + ")");
-            return;
-        }
+            //Check duplicate
+            ArrayList<Demographic> demodup = null;
+            if (StringUtils.filled(hin)) {
+                demodup = dd.getDemographicWithHIN(loggedInInfo, hin);
+            } else {
+                demodup = dd.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName, birthDate);
+            }
+            if (demodup.isEmpty()) {
+                logger.info("patient to add contact to not found");
+                warnings.add("Patient contact not found: " + lastName + ", " + firstName + " (" + birthDate + ")");
+                return;
+            }
+            if (demodup.size() > 1) {
+                logger.info("found multiple patients to add contact to");
+                warnings.add("Multiple patients found for contact: " + lastName + ", " + firstName + " (" + birthDate + ")");
+                return;
+            }
 
-        Demographic patient = demodup.get(0);
+            patient = demodup.get(0);
+        }
 
 
         Demographics.Contact[] contt = demo.getContactArray();
@@ -1260,6 +1277,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         entries.put(PATIENTID + importNo, Integer.parseInt(demographicNo));
+
+        /*
+         * Mark this file on the admission record before any clinical data is written.
+         * If the import stops part way, a rerun of the file is then skipped instead of adding the same data again.
+         */
+        updateAdmission(Integer.parseInt(demographicNo), uniqueSourceFileId);
 
         patientName = demographic.getFormattedName();
 
@@ -3017,13 +3040,6 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             Util.cleanFile(xmlFile);
         }
 
-        /*
-         * Successful import.
-         * Altering the admission record indicates this file has been imported
-         * successfully - so don't do it again.
-         */
-        updateAdmission(Integer.parseInt(demographicNo), uniqueSourceFileId);
-
         err_summ.addAll(importErrors);
 
         return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
@@ -4537,7 +4553,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
     /**
-     * Successful import.
+     * Marks the import file on the patient's current admission before its data is imported, so the file is not imported twice.
      * Updates the admission record for a specific patient identified by the demo number.
      * Adds an indicator to the admission notes if the patient was imported from a batch
      * import and marks the admission as originating from a transfer.
@@ -4551,7 +4567,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         if (NumberUtils.toInt(programId, 0) <= 0) {
             return;
         }
-        Admission admissionRecord = admissionManager.getAdmission(programId, demoNo);
+        // the same admission the skip check reads
+        Admission admissionRecord = admissionManager.getCurrentAdmission(programId, demoNo);
 
         if (admissionRecord != null) {
             // add indicator that this patient was imported from a batch import
@@ -4835,6 +4852,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     // The lab parser links the lab only when it finds the patient; link it here when it did not
                     if (patientLabRoutingDao.findByLabNoAndLabType(labNo, "HL7").isEmpty()) {
                         patientLabRoutingDao.persist(new PatientLabRouting(labNo, "HL7", Integer.parseInt(demographicNo)));
+                        // the lab parser fills the measurements only for a patient it matched itself
+                        Hl7textResultsData.populateMeasurementsTable(String.valueOf(labNo), demographicNo);
                     }
 
                     // enter physician review details into provider lab routing.
