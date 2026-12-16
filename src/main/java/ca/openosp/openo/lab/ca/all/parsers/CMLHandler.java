@@ -380,7 +380,12 @@ public class CMLHandler implements MessageHandler {
     @Override
     public String getDOB(){
         try{
-            return(formatDateTime(getString(msg.getRESPONSE().getPATIENT().getPID().getDateOfBirth().getTimeOfAnEvent().getValue())));
+            // the lab upload matches the patient on a yyyy-MM-dd birth date, so the time is left out
+            String dob = getString(msg.getRESPONSE().getPATIENT().getPID().getDateOfBirth().getTimeOfAnEvent().getValue());
+            if (!dob.matches("\\d{8,}")) {
+                return "";
+            }
+            return(formatDate(dob.substring(0, 8)));
         }catch(Exception e){
             return("");
         }
@@ -695,10 +700,12 @@ public class CMLHandler implements MessageHandler {
                         paddedPlain = paddedPlain.substring(0, 6) + "01" + paddedPlain.substring(8);
                     }
 
-                    // If less than 14 digits, pad to include time
-                    if (paddedPlain.length() < 14) {
-                        paddedPlain += "000100"; // Add default time 00:01:00
-                        paddedPlain = paddedPlain.substring(0, 14); // Ensure exactly 14 digits
+                    // a date without a time gets the default time 00:01:00; a partial time is filled with zeros
+                    if (paddedPlain.length() == 8) {
+                        paddedPlain += "000100";
+                    }
+                    while (paddedPlain.length() < 14) {
+                        paddedPlain += "0";
                     }
 
                     SimpleDateFormat inputFormat = new SimpleDateFormat("yyyyMMddHHmmss");

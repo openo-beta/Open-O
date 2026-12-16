@@ -167,6 +167,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     private static final String RISKFACTOR = "Risk";
     // an HTML tag: "<" or "</" right before a tag name, so "a < b" or "x<5" in plain text is not a tag;
     // a quoted attribute value may hold ">", as in <p title="a > b">
+    /**
+     * Prescription statuses, in lower case, that mean the drug is no longer taken. They are the inactive values of the
+     * CDS Prescription Status code table (CT-035: New, Active, Suspended, Aborted, Completed, Obsolete, Nullified).
+     * Any other status stays current.
+     */
+    private static final Set<String> INACTIVE_RX_STATUSES = new HashSet<>(Arrays.asList(
+            "aborted", "completed", "obsolete", "nullified"));
+
     private static final String HTML_TAG = "(?i)</?(html|head|body|title|meta|style|div|span|p|br|hr|li|ul|ol|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|b|i|u|s|em|strong|small|big|font|sub|sup|pre|code|blockquote|center|a|img|col|colgroup|caption|label|nobr)\\b(?:\"[^\"]*\"|'[^']*'|[^'\"<>])*>";
     // a medication duration: a number of up to 4 digits, optionally followed by hours, days, weeks, months or years;
     // a longer number cannot be a real duration and would not fit the end date calculation
@@ -1185,6 +1193,20 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
             existingDemographicNo = demographicManager.getDemographicNoByHinAndBirthDate(loggedInInfo, hin, year_of_birth, month_of_birth, date_of_birth);
         }
 
+        /*
+         * Without an exact health number and birth date match, a chart with the same health number,
+         * or with the same name and birth date when there is no health number, may be the same patient.
+         * The file is refused, so a rerun or a mistyped birth date does not create a second chart.
+         */
+        if (existingDemographicNo == null || existingDemographicNo <= 0) {
+            String duplicateMessage = findPossibleDuplicate(loggedInInfo, demo, hin, birthDate);
+            if (duplicateMessage != null) {
+                logger.warn("A possible duplicate patient already exists. Skipping the import file.");
+                err_demo.add(duplicateMessage + " " + xmlF.getName());
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
+            }
+        }
+
         if (existingDemographicNo != null && existingDemographicNo > 0) {
             // the admission lookup needs a real program; without one (the command line default "0") the file
             // cannot be marked as imported, so adding it to the existing patient could duplicate data on a rerun
@@ -1783,7 +1805,10 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     CaseManagementNote cmNote = prepareCMNote("1", null);
                     String heading = Util.addHeading("imported.CDS.5", "Allergy Note", description);
                     heading = Util.addLine(heading, note);
-                    cmNote.setObservation_date(entryDateDate);
+                    // the recorded date is optional; without it the note keeps today's date
+                    if (entryDateDate != null) {
+                        cmNote.setObservation_date(entryDateDate);
+                    }
                     cmNote.setNote(heading);
                     saveLinkNote(cmNote, CaseManagementNoteLink.ALLERGIES, Long.valueOf(allergyId));
                 }
@@ -1951,7 +1976,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 String rxStatus = medArray[i].getPrescriptionStatus();
                 if (StringUtils.filled(rxStatus)) {
                     drug.setRxStatus(rxStatus);
-                    drug.setArchived(!("active".equalsIgnoreCase(rxStatus) || "a".equalsIgnoreCase(rxStatus)));
+                    // the status is free text, so only a status known to be inactive archives the drug
+                    drug.setArchived(INACTIVE_RX_STATUSES.contains(rxStatus.trim().toLowerCase(Locale.ROOT)));
                     if (drug.isArchived()) {
                         drug.setArchivedReason(rxStatus);
                         drug.setArchivedDate(new Date());
@@ -2052,27 +2078,25 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                     drug.setProviderNo("-1");
                 }
 
-                if (StringUtils.filled(medArray[i].getNotes()) && StringUtils.empty(drug.getSpecialInstruction())) {
-                    drug.setSpecialInstruction(medArray[i].getNotes());
-                }
-
                 drug.setPosition(0);
 
                 //use drugref to add more info to the record
-//                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
-//                    try {
-//                        RxDrugData rxDrugData = new RxDrugData();
-//                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
-//                        if (dm != null) {
-//                            drug.setAtc(dm.getAtc());
-//	                    		if(dm.drugId != null) {
-//	                    			drug.setGcnSeqNo(dm.drugId + "");
-//                            }
-//                        }
-//                    } catch (Exception e) {
-//                        logger.warn("Error looking up DIN");
-//                    }
-//                }
+                // only the ATC code and drug id are added, so the interaction and allergy checks see the drug;
+                // the drug values from the import file are kept
+                if (!StringUtils.isNullOrEmpty(drug.getRegionalIdentifier())) {
+                    try {
+                        RxDrugData rxDrugData = new RxDrugData();
+                        DrugMonograph dm = rxDrugData.getDrugByDIN(drug.getRegionalIdentifier());
+                        if (dm != null) {
+                            drug.setAtc(dm.getAtc());
+                            if (dm.drugId != null) {
+                                drug.setGcnSeqNo(dm.drugId + "");
+                            }
+                        }
+                    } catch (Exception e) {
+                        logger.warn("Error looking up DIN");
+                    }
+                }
 
 
                 drugDao.persist(drug);
@@ -2104,9 +2128,15 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 //annotation
                 if (StringUtils.filled(medArray[i].getNotes())) {
                     CaseManagementNote cmNote = prepareCMNote("1", null);
-                    String note = Util.addHeading("imported.CDS.5", "Medication Note", drug.getBrandName());
+                    // a drug without a DIN has only a custom name
+                    String drugName = StringUtils.filled(drug.getBrandName()) ? drug.getBrandName() : drug.getCustomName();
+                    String note = Util.addHeading("imported.CDS.5", "Medication Note", drugName);
                     note = Util.addLine(note, StringUtils.noNull(medArray[i].getNotes()));
-                    cmNote.setObservation_date(Util.dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays));
+                    // the written date is optional; without it the note keeps today's date
+                    Date writtenDate = Util.dateTimeFPtoDate(medArray[i].getPrescriptionWrittenDate(), timeShiftInDays);
+                    if (writtenDate != null) {
+                        cmNote.setObservation_date(writtenDate);
+                    }
                     cmNote.setNote(note);
                     saveLinkNote(cmNote, CaseManagementNoteLink.DRUGS, (long) drug.getId());
                 }
@@ -3329,7 +3359,7 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
 
         // make the cell phone a home phone if home phone is not defined.
         String phone = homePhone;
-        if (phone.isEmpty() || !cellPhone.isEmpty()) {
+        if (phone.isEmpty() && !cellPhone.isEmpty()) {
             phone = cellPhone;
         }
 
@@ -3694,6 +3724,50 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 .replace('\r', '\n')
                 .replaceAll("[ \\t]*\\n[ \\t]*", "\n")
                 .trim();
+    }
+
+    /**
+     * Looks for a chart that may be the same patient when there is no exact health number and birth date match:
+     * a chart with the same health number, or, when the file has no health number, the same legal name and birth date.
+     *
+     * @param loggedInInfo LoggedInInfo the logged-in user information
+     * @param demo Demographics the demographics from the import file
+     * @param hin String the health number from the import file, may be empty
+     * @param birthDate String the birth date from the import file as yyyy-MM-dd, may be empty
+     * @return String the reason the file is refused, naming the matching charts; null when no chart matches
+     */
+    private String findPossibleDuplicate(LoggedInInfo loggedInInfo, Demographics demo, String hin, String birthDate) {
+        if (StringUtils.filled(hin)) {
+            List<Demographic> sameHin = demographicManager.searchByHealthCard(loggedInInfo, hin);
+            if (!sameHin.isEmpty()) {
+                return "Error! A patient with the same health number already exists (Demographic no=" + chartNumbers(sameHin)
+                        + "), but with a different birth date. Not imported: check the birth date.";
+            }
+            return null;
+        }
+
+        LegalName legalName = demo.getNames() != null ? demo.getNames().getLegalName() : null;
+        if (legalName == null || legalName.getLastName() == null || legalName.getFirstName() == null || StringUtils.empty(birthDate)) {
+            return null;
+        }
+        String lastName = StringUtils.noNull(legalName.getLastName().getPart());
+        String firstName = StringUtils.noNull(legalName.getFirstName().getPart());
+        String[] birthDateParts = birthDate.split("-");
+        List<Demographic> sameNameAndBirthDate = demographicManager.getDemographicWithLastFirstDOB(loggedInInfo, lastName, firstName,
+                birthDateParts[0], birthDateParts[1], birthDateParts[2]);
+        if (!sameNameAndBirthDate.isEmpty()) {
+            return "Error! A patient with the same name and birth date already exists (Demographic no=" + chartNumbers(sameNameAndBirthDate)
+                    + "). Not imported: the file has no health number to confirm it is the same patient.";
+        }
+        return null;
+    }
+
+    private static String chartNumbers(List<Demographic> demographics) {
+        StringJoiner numbers = new StringJoiner(", ");
+        for (Demographic demographic : demographics) {
+            numbers.add(String.valueOf(demographic.getDemographicNo()));
+        }
+        return numbers.toString();
     }
 
     private File makeImportLog(ArrayList<String[]> demo, String dir) throws IOException {
