@@ -135,4 +135,10 @@ public class OscarToOscarHl7V2Handler implements MessageHandler {
             return null;
         }
     }
+
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

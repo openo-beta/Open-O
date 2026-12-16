@@ -97,4 +97,9 @@ public class ICLHandler implements MessageHandler {
         }
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

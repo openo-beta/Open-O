@@ -165,8 +165,14 @@ public class DefaultGenericHandler implements MessageHandler {
 
     }
 
+    /**
+     * An empty type always triggers a generic handler
+     * The database will not accept null values.
+     *
+     * @return String always "", so the generic handler is used
+     */
     public String getMsgType() {
-        return (null);
+        return "";
     }
 
     public String getMsgDate() {

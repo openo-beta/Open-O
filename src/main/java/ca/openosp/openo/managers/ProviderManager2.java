@@ -823,4 +823,15 @@ public class ProviderManager2 {
 
 		return propertyDao.isActiveBooleanProperty(Property.PROPERTY_KEY.hl7_allow_others_file_for_you, providerNo);
 	}
+
+	/**
+	 * Finds the billable providers that have the given OHIP number.
+	 *
+	 * @param ohipNo String the provider's OHIP (billing) number
+	 * @return List<Provider> the matching providers, or null when none match
+	 * @throws IllegalArgumentException when ohipNo is null or empty
+	 */
+	public List<Provider> getProvidersByOHIP(String ohipNo) {
+		return providerDao.getBillableProvidersByOHIPNo(ohipNo);
+	}
 }

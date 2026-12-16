@@ -106,4 +106,10 @@ public class CDLHandler implements MessageHandler {
         }
         return false;
     }
+
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

@@ -923,3 +923,8 @@ UPDATE prescription
 SET prescriber_signature = LEFT(SUBSTRING_INDEX(textView, CHAR(10), 1), 255)
 WHERE prescriber_signature IS NULL AND textView IS NOT NULL
   AND TRIM(SUBSTRING_INDEX(textView, CHAR(10), 1)) <> '';
+
+--
+-- Alter table structure for table admission, admission_notes was only 4 characters and cut every note off
+--
+ALTER TABLE admission MODIFY admission_notes varchar(255) DEFAULT NULL;

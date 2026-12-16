@@ -49,13 +49,20 @@ import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
 
 import ca.openosp.openo.lab.ca.all.upload.MessageUploader;
+import ca.openosp.openo.lab.ca.all.upload.RouteReportResults;
 import ca.openosp.openo.lab.ca.all.util.Utilities;
 import ca.openosp.openo.utility.PathValidationUtils;
 import ca.openosp.OscarProperties;
 
 public class DefaultHandler implements MessageHandler {
-    Logger logger = MiscUtils.getLogger();
+    private final Logger logger = MiscUtils.getLogger();
     String hl7Type = null;
+
+    private Integer labNo = null;
+
+    public Integer getLastLabNo() {
+        return labNo;
+    }
 
     public DefaultHandler() {
         logger.warn("DefaultHandler: Created DefaultHandler instance with null hl7Type");
@@ -77,20 +84,23 @@ public class DefaultHandler implements MessageHandler {
         if (xmlDoc != null) {
             String hl7Body = null;
             int msgCount = 0;
+            RouteReportResults routeResults;
             try {
                 NodeList allNodes = xmlDoc.getElementsByTagNameNS("*", "*");
                 for (int i = 1; i < allNodes.getLength(); i++) {
                     hl7Body = allNodes.item(i).getFirstChild().getTextContent();
 
                     if (hl7Body != null && hl7Body.indexOf("\nPID|") > 0) {
+                        routeResults = new RouteReportResults();
                         msgCount++;
                         logger.debug("using xml HL7 Type " + getHl7Type());
-                        MessageUploader.routeReport(loggedInInfo, serviceName, getHl7Type(), hl7Body, fileId);
+                        MessageUploader.routeReport(loggedInInfo, serviceName, getHl7Type(), hl7Body, fileId, routeResults);
+                        labNo = routeResults.segmentId;
                     }
                 }
             } catch (Exception e) {
                 MessageUploader.clean(fileId);
-                logger.error("ERROR:", e);
+                logger.error("Error while parsing file: {}", fileName, e);
                 return null;
             }
         } else {
@@ -105,7 +115,7 @@ public class DefaultHandler implements MessageHandler {
                 }
             } catch (Exception e) {
                 MessageUploader.clean(fileId);
-                logger.error("ERROR:", e);
+                logger.error("Error while parsing file: {}", fileName, e);
                 return null;
             }
         }

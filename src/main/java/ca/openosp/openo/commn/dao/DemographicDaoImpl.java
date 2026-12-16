@@ -596,6 +596,52 @@ public class DemographicDaoImpl extends HibernateDaoSupport implements Applicati
         return list;
     }
 
+    /**
+     * Scalar projection on the demographic number only: nothing is hydrated into the
+     * Hibernate session and no second level lookups are triggered. When several records
+     * match, the most recently updated one is returned.
+     * Relies on an index on demographic.hin to stay off a full table scan.
+     */
+    @Override
+    public Integer getUniqueDemographicNoByHinAndBirthDate(String hin, String yearOfBirth, String monthOfBirth,
+                                                           String dateOfBirth) {
+
+        // merged records are left out, as the manager documents
+        // month and day are matched with and without a leading zero: the web pages store "07",
+        // but a record saved through the REST API can hold "7"
+        String queryString = "SELECT d.DemographicNo FROM Demographic d WHERE d.Hin = :hin"
+                + " AND d.YearOfBirth = :yearOfBirth AND d.MonthOfBirth IN (:monthOfBirth)"
+                + " AND d.DateOfBirth IN (:dateOfBirth)"
+                + " AND (d.PatientStatus IS NULL OR d.PatientStatus <> 'MERGED')"
+                + " ORDER BY d.lastUpdateDate desc";
+
+        List<Integer> demographicNumbers = currentSession().createQuery(queryString, Integer.class)
+                .setParameter("hin", hin)
+                .setParameter("yearOfBirth", yearOfBirth)
+                .setParameterList("monthOfBirth", withAndWithoutLeadingZero(monthOfBirth))
+                .setParameterList("dateOfBirth", withAndWithoutLeadingZero(dateOfBirth))
+                .setMaxResults(2)
+                .getResultList();
+
+        return demographicNumbers != null && !demographicNumbers.isEmpty() ? demographicNumbers.get(0) : null;
+    }
+
+    /**
+     * Gives a birth month or day as stored with and without its leading zero, so "07" also finds "7".
+     *
+     * @param value String the month or day, for example "07"
+     * @return List<String> the value itself and, when it starts with a zero, the value without it
+     */
+    private static List<String> withAndWithoutLeadingZero(String value) {
+        List<String> values = new ArrayList<>();
+        values.add(value);
+        String withoutZero = StringUtils.stripStart(value, "0");
+        if (StringUtils.isNotEmpty(withoutZero) && !withoutZero.equals(value)) {
+            values.add(withoutZero);
+        }
+        return values;
+    }
+
     @Override
     public List<Demographic> searchDemographicByDOBAndNotStatus(String dobStr, List<String> statuses, int limit,
                                                                 int offset, String providerNo, boolean outOfDomain) {

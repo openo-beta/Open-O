@@ -292,4 +292,9 @@ public class IHAPOIHandler implements MessageHandler {
         return file;
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

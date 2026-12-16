@@ -41,11 +41,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -55,6 +59,9 @@ import org.apache.commons.io.FilenameUtils;
 
 import org.apache.logging.log4j.Logger;
 import org.apache.xmlbeans.XmlCalendar;
+
+import cdsDt.DateFullOrPartial;
+import cdsDt.DateTimeFullOrPartial;
 import ca.openosp.openo.casemgmt.model.CaseManagementNote;
 import ca.openosp.openo.casemgmt.model.CaseManagementNoteExt;
 import ca.openosp.openo.commn.dao.PartialDateDao;
@@ -88,6 +95,22 @@ public class Util {
             newStr += StringUtils.filled(addStr) ? StringUtils.noNull(label) + addStr : "";
         }
         return newStr;
+    }
+
+    /**
+     * Builds a heading line in square brackets, for headings inside imported notes.
+     *
+     * @param baseStr String the heading text, may be null
+     * @param label String the label put before the value, may be null
+     * @param addStr String the value; when empty only the heading is written
+     * @return String the heading as "[base .: label: value]", without a new line
+     * @since 2026-09-02
+     */
+    static public String addHeading(String baseStr, String label, String addStr) {
+        String newStr = StringUtils.noNull(baseStr);
+        newStr += " .: ";
+        newStr += StringUtils.filled(addStr) ? StringUtils.noNull(label).trim() + ": " + addStr : "";
+        return "[" + newStr + "]";
     }
 
     static public String addSummary(String label, String item) {
@@ -883,5 +906,234 @@ public class Util {
         }
         
         return sanitized;
+    }
+
+    /**
+     * Formats a CDS date-time (full or partial) as text, shifted by the given number of days.
+     *
+     * @param dtfp DateTimeFullOrPartial the CDS date-time, may be null
+     * @param timeshiftInDays int the number of days to add
+     * @return String "yyyy-MM-dd HH:mm:ss" for a full date-time, "yyyy-MM-dd" otherwise, "" when missing or invalid
+     */
+    public static String dateFPtoString(DateTimeFullOrPartial dtfp, int timeshiftInDays) {
+        try {
+            if (dtfp == null) {
+                return "";
+            }
+            if (dtfp.getFullDateTime() != null) {
+                dtfp.getFullDateTime().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDateTime(dtfp.getFullDateTime());
+            }
+            if (dtfp.getFullDate() != null) {
+                dtfp.getFullDate().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dtfp.getFullDate());
+            } else if (dtfp.getYearMonth() != null) {
+                dtfp.getYearMonth().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dtfp.getYearMonth());
+            } else if (dtfp.getYearOnly() != null) {
+                dtfp.getYearOnly().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dtfp.getYearOnly());
+            } else {
+                return "";
+            }
+        } catch (Exception e) {
+            // cannot depend on export source sending well formatted dates.
+            logger.warn("Invalid date. Returning empty value " + dtfp);
+            return "";
+        }
+    }
+
+    /**
+     * Formats a CDS date (full or partial) as "yyyy-MM-dd", shifted by the given number of days.
+     *
+     * @param dfp DateFullOrPartial the CDS date, may be null
+     * @param timeshiftInDays int the number of days to add
+     * @return String the date as "yyyy-MM-dd", "" when missing or invalid
+     */
+    public static String dateFPtoString(DateFullOrPartial dfp, int timeshiftInDays) {
+        try {
+            if (dfp == null) return "";
+
+            if (dfp.getFullDate() != null) {
+                dfp.getFullDate().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dfp.getFullDate());
+            } else if (dfp.getYearMonth() != null) {
+                dfp.getYearMonth().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dfp.getYearMonth());
+            } else if (dfp.getYearOnly() != null) {
+                dfp.getYearOnly().add(Calendar.DAY_OF_YEAR, timeshiftInDays);
+                return getCalDate(dfp.getYearOnly());
+            } else {
+                return "";
+            }
+        } catch (Exception e) {
+            // cannot depend on export source sending well formatted dates.
+            logger.warn("Invalid date. Returning empty value " + dfp);
+            return "";
+        }
+    }
+
+    /**
+     * Tells whether a CDS date is partial (year and month, or year only).
+     *
+     * @param dfp DateFullOrPartial the CDS date, may be null
+     * @return String PartialDate.YEARMONTH, PartialDate.YEARONLY, or "" for a full or missing date
+     */
+    public static String dateFPGetPartial(DateFullOrPartial dfp) {
+        try {
+            if (dfp == null) return "";
+
+            if (dfp.getYearMonth() != null) return PartialDate.YEARMONTH;
+            else if (dfp.getYearOnly() != null) return PartialDate.YEARONLY;
+            else return "";
+        } catch (Exception e) {
+            // cannot depend on export source sending well formatted dates.
+            logger.warn("Invalid date. Returning empty value " + dfp);
+            return "";
+        }
+    }
+
+    /**
+     * Tells whether a CDS date-time is partial (year and month, or year only).
+     *
+     * @param dfp DateTimeFullOrPartial the CDS date-time, may be null
+     * @return String PartialDate.YEARMONTH, PartialDate.YEARONLY, or "" for a full or missing date
+     */
+    public static String dateFPGetPartial(DateTimeFullOrPartial dfp) {
+        try {
+            if (dfp == null) return "";
+
+            if (dfp.getYearMonth() != null) return PartialDate.YEARMONTH;
+            else if (dfp.getYearOnly() != null) return PartialDate.YEARONLY;
+            else return "";
+        } catch (Exception e) {
+            // cannot depend on export source sending well formatted dates.
+            logger.warn("Invalid date. Returning empty value " + dfp);
+            return "";
+        }
+    }
+
+    /**
+     * Converts a CDS date-time (full or partial) to a Date, shifted by the given number of days.
+     *
+     * @param dtfp DateTimeFullOrPartial the CDS date-time, may be null
+     * @param timeShiftInDays int the number of days to add
+     * @return Date the date, or null when missing or invalid
+     */
+    public static Date dateTimeFPtoDate(DateTimeFullOrPartial dtfp, int timeShiftInDays) {
+        String sdate = dateFPtoString(dtfp, timeShiftInDays);
+        Date dDate = UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd HH:mm:ss");
+        if (dDate == null)
+            dDate = UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd");
+        if (dDate == null)
+            dDate = UtilDateUtilities.StringToDate(sdate, "HH:mm:ss");
+
+        return dDate;
+    }
+
+    /**
+     * Converts a CDS date (full or partial) to a Date, shifted by the given number of days.
+     *
+     * @param dfp DateFullOrPartial the CDS date, may be null
+     * @param timeShiftInDays int the number of days to add
+     * @return Date the date, or null when missing or invalid
+     */
+    public static Date dateFPtoDate(DateFullOrPartial dfp, int timeShiftInDays) {
+        String sdate = dateFPtoString(dfp, timeShiftInDays);
+        return UtilDateUtilities.StringToDate(sdate, "yyyy-MM-dd");
+    }
+
+    /**
+     * Keeps only the date part of a date text.
+     *
+     * @param d String the date text
+     * @return String the date as "yyyy-MM-dd"
+     */
+    public static String dateOnly(String d) {
+        return UtilDateUtilities.DateToString(UtilDateUtilities.StringToDate(d), "yyyy-MM-dd");
+    }
+
+    /**
+     * Formats a calendar as "yyyy-MM-dd".
+     *
+     * @param c Calendar the calendar, may be null
+     * @return String the date, "" when null
+     */
+    public static String getCalDate(Calendar c) {
+        if (c == null) return "";
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd");
+        return f.format(c.getTime());
+    }
+
+    /**
+     * Formats a calendar as "yyyy-MM-dd" after adding the given number of days.
+     *
+     * @param c Calendar the calendar, may be null; it is changed by the shift
+     * @param timeShiftInDays int the number of days to add
+     * @return String the date, "" when null
+     */
+    public static String getCalDate(Calendar c, int timeShiftInDays) {
+        if (c == null) return "";
+
+        c.add(Calendar.DAY_OF_YEAR, timeShiftInDays);
+        return getCalDate(c);
+    }
+
+    /**
+     * Formats a calendar as "yyyy-MM-dd HH:mm:ss" in the server time zone.
+     *
+     * @param c Calendar the calendar, may be null
+     * @return String the date and time, "" when null
+     */
+    public static String getCalDateTime(Calendar c) {
+        if (c == null) return "";
+
+        Calendar c1 = Calendar.getInstance();
+        c1.setTime(new Date());
+
+        //Cancel out timezone difference
+        int diff = c.getTimeZone().getRawOffset() - c1.getTimeZone().getRawOffset();
+        c.add(Calendar.MILLISECOND, diff);
+
+        //Cancel out daylight saving
+        diff = c.getTimeZone().useDaylightTime() && c.getTimeZone().inDaylightTime(c.getTime()) ? 1 : 0;
+        diff -= c1.getTimeZone().useDaylightTime() && c1.getTimeZone().inDaylightTime(c.getTime()) ? 1 : 0;
+        c.add(Calendar.HOUR, diff);
+
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        return f.format(c.getTime());
+    }
+
+    /**
+     * Formats a calendar as "HH:mm:ss".
+     *
+     * @param c Calendar the calendar, may be null
+     * @return String the time, "" when null
+     */
+    public static String getCalTime(Calendar c) {
+        if (c == null) return "";
+        SimpleDateFormat f = new SimpleDateFormat("HH:mm:ss");
+        return f.format(c.getTime());
+    }
+
+    /**
+     * Excelleris result suffix on a filler order number: "-<result>-<sub>", 1 or 2 digits each.
+     */
+    private static final Pattern RESULT_SUFFIX = Pattern.compile("^(.+)-\\d{1,2}-\\d{1,2}$");
+
+    /**
+     * Works out the accession number from a lab filler order number.
+     * Only an Excelleris result suffix is removed, so different reports keep different numbers.
+     * Examples: "A-1-1" gives "A", "A-B-C-1-1" gives "A-B-C", "LAB-2026-001" and "A-B-C-D" stay unchanged.
+     *
+     * @param fillerOrderNumber String the filler order number, not null
+     * @return String the accession number
+     */
+    public static String calculateAccessionFromFillerOrder(String fillerOrderNumber) {
+        Matcher m = RESULT_SUFFIX.matcher(fillerOrderNumber);
+        if (m.matches()) {
+            return m.group(1);
+        }
+        return fillerOrderNumber;
     }
 }

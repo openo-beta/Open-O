@@ -115,6 +115,38 @@
                 }
             }
 
+            // The reply starts with the JSON result and is followed by this page.
+            // Warnings can contain braces (schema messages name elements as {"cds":Gender}),
+            // so the end of the JSON is found by matching braces outside quoted text.
+            function leadingJson(text) {
+                const start = text.indexOf('{');
+                let depth = 0;
+                let inString = false;
+                let escaped = false;
+                for (let i = start; i >= 0 && i < text.length; i++) {
+                    const c = text.charAt(i);
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false;
+                        } else if (c === '\\') {
+                            escaped = true;
+                        } else if (c === '"') {
+                            inString = false;
+                        }
+                    } else if (c === '"') {
+                        inString = true;
+                    } else if (c === '{') {
+                        depth++;
+                    } else if (c === '}') {
+                        depth--;
+                        if (depth === 0) {
+                            return text.substring(start, i + 1);
+                        }
+                    }
+                }
+                return text;
+            }
+
             function uploadFile(file, formData) {
                 return new Promise((resolve, reject) => {
                     $.ajax({
@@ -125,8 +157,8 @@
                         contentType: false,
                         success: function (response) {
                             HideSpin();
-                            const jsondata = JSON.parse(response.substring(response.indexOf('{'), response.indexOf('}') + 1));
-                            showResponse(file.name, jsondata.warnings, jsondata.importLog);
+                            const jsondata = JSON.parse(leadingJson(response));
+                            showResponse(file.name, jsondata.warnings, jsondata.importLog, jsondata.stopped);
                             resolve(jsondata);
                         },
                         error: function (error) {
@@ -138,12 +170,17 @@
                 });
             }
 
-            function showResponse(fileName, warnings, importLog) {
+            function showResponse(fileName, warnings, importLog, stopped) {
                 const resultDiv = $('<div>');
 
                 resultDiv.append($('<h4>').text('File Name: ' + fileName));
 
-                resultDiv.append($('<h5>').text('Imported Successfully').css('color', 'green'));
+                // an import that stopped on an error still returns its log, so say clearly that it did not finish
+                if (stopped) {
+                    resultDiv.append($('<h5>').text('Import stopped before the end').css('color', 'red'));
+                } else {
+                    resultDiv.append($('<h5>').text('Imported Successfully').css('color', 'green'));
+                }
 
                 if (warnings && warnings.length > 0) {
                     resultDiv.append($('<h5>').text('Warnings:'));

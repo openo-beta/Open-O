@@ -111,4 +111,9 @@ public class TRUENORTHHandler implements MessageHandler {
         return false;
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
+
 }

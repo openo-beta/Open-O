@@ -97,5 +97,9 @@ public class MEDVUEHandler implements MessageHandler {
 
     }
 
+	@Override
+	public Integer getLastLabNo() {
+		return 0;
+	}
 
 }
