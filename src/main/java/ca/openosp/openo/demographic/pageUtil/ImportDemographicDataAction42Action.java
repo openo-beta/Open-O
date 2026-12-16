@@ -852,9 +852,12 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         if (StringUtils.filled(demographicNo)) {
             importedChartByFile.put(xmlFile.toString(), Integer.valueOf(demographicNo));
         }
+        // only a file that went into a chart has contacts to link; skipped and refused files are left out
+        if (StringUtils.filled(demographicNo)) {
+            validXmlFileList.add(xmlFile);
+        }
         demographic = null;
         demographicNo = null;
-        validXmlFileList.add(xmlFile);
         logs.add(logResult);
     }
 
@@ -1225,6 +1228,13 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
         }
 
         if (existingDemographicNo != null && existingDemographicNo > 0) {
+            // matching a patient is not permission to change that patient's chart
+            if (!securityInfoManager.hasPrivilege(loggedInInfo, "_demographic", "w", existingDemographicNo)) {
+                logger.warn("No write privilege on the existing patient. Skipping the import file.");
+                err_demo.add("Error! Patient (Demographic no=" + existingDemographicNo + ") already exists, but you cannot change this patient's chart. Not imported. " + xmlF.getName());
+                return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
+            }
+
             // the admission lookup needs a real program; without one (the command line default "0") the file
             // cannot be marked as imported, so adding it to the existing patient could duplicate data on a rerun
             if (NumberUtils.toInt(programId, 0) <= 0) {
@@ -1250,10 +1260,8 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
              * Cross-check with the unique import id to confirm it's a pre-existing import.
              * Then skip it - otherwise a horrible duplication will occur.
              */
-            // the notes hold one id tag per imported file, so look for this file's tag anywhere in them
-            String admissionNotes = StringUtils.noNull(admission.getAdmissionNotes());
-            if (admission.isAdmissionFromTransfer() &&
-                    admissionNotes.contains("<uniqueImportFileId>" + uniqueSourceFileId + "</uniqueImportFileId>")) {
+            // the tag stays on an admission after a discharge, so all of the patient's admissions are checked
+            if (isFileAlreadyImported(existingDemographicNo, uniqueSourceFileId)) {
                 logger.warn("Warning! Patient already exists from a previous import attempt. Skipping the import file.");
                 err_demo.add("Warning! Patient (Demographic no=" + existingDemographicNo + ") already exists from previous import attempt! Confirm Admission records. Skipping import file " + xmlF.getName());
                 return packMsgs(err_demo, err_data, err_summ, err_othe, err_note, warnings);
@@ -4553,6 +4561,24 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
     }
 
     /**
+     * Checks whether this import file was already imported into the patient's chart. The file's id tag is looked for
+     * on all of the patient's admissions, so it is still found after a discharge and readmission.
+     *
+     * @param demographicNo Integer the chart the file matches
+     * @param uniqueImportFileId String the unique id of the import file
+     * @return boolean true when an admission of the patient holds the file's id tag
+     */
+    private boolean isFileAlreadyImported(Integer demographicNo, String uniqueImportFileId) {
+        String tag = "<uniqueImportFileId>" + uniqueImportFileId + "</uniqueImportFileId>";
+        for (Admission patientAdmission : admissionManager.getAdmissions(demographicNo)) {
+            if (StringUtils.noNull(patientAdmission.getAdmissionNotes()).contains(tag)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Marks the import file on the patient's current admission before its data is imported, so the file is not imported twice.
      * Updates the admission record for a specific patient identified by the demo number.
      * Adds an indicator to the admission notes if the patient was imported from a batch
@@ -4849,8 +4875,14 @@ public class ImportDemographicDataAction42Action extends ActionSupport implement
                 String type = hl7CreateFile.getLabType();
                 int labNo = saveAndParseLab(loggedInInfo, observationMsg.replace("\r", "\r\n").getBytes(StandardCharsets.UTF_8), type);
                 if (labNo > 0) {
-                    // The lab parser links the lab only when it finds the patient; link it here when it did not
-                    if (patientLabRoutingDao.findByLabNoAndLabType(labNo, "HL7").isEmpty()) {
+                    // The lab parser links the lab only to a patient it finds itself; link it to this chart when it did not
+                    boolean linkedToChart = false;
+                    for (PatientLabRouting routing : patientLabRoutingDao.findByLabNoAndLabType(labNo, "HL7")) {
+                        if (String.valueOf(routing.getDemographicNo()).equals(demographicNo)) {
+                            linkedToChart = true;
+                        }
+                    }
+                    if (!linkedToChart) {
                         patientLabRoutingDao.persist(new PatientLabRouting(labNo, "HL7", Integer.parseInt(demographicNo)));
                         // the lab parser fills the measurements only for a patient it matched itself
                         Hl7textResultsData.populateMeasurementsTable(String.valueOf(labNo), demographicNo);
