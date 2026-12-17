@@ -73,8 +73,8 @@ public class EForm extends EFormBase {
     private int needValueInForm = 0;
     private boolean setAP2nd = false;
 
-    // jquery.js, jquery.min.js or jquery-<version>(.min).js; plugins and jQuery UI do not match.
-    private static final Pattern JQUERY_FILE_NAME = Pattern.compile("^jquery(-\\d+(\\.\\d+)*)?(\\.min)?\\.js$", Pattern.CASE_INSENSITIVE);
+    // jquery.js, jquery.min.js or jquery-<version>(.slim)(.min).js; plugins and jQuery UI do not match.
+    private static final Pattern JQUERY_FILE_NAME = Pattern.compile("^jquery(-\\d+(\\.\\d+)*)?(\\.slim)?(\\.min)?\\.js$", Pattern.CASE_INSENSITIVE);
 
     private static final String EFORM_DEMOGRAPHIC = "eform_demographic";
     private static final String VAR_NAME = "var_name";
