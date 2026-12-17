@@ -58,6 +58,9 @@ class EFormRemoveJQueryUnitTest extends OpenOUnitTestBase {
             "jquery.min.js",
             "jquery-1.7.1.min.js",
             "jquery-3.6.4.js",
+            "jquery.slim.min.js",
+            "jquery-3.6.0.slim.min.js",
+            "jquery-3.7.1.slim.js",
             "JQuery-1.12.0.MIN.JS",
             "../js/jquery-1.7.1.min.js",
             "https://code.jquery.com/jquery-2.2.1.min.js",
@@ -76,6 +79,7 @@ class EFormRemoveJQueryUnitTest extends OpenOUnitTestBase {
             "jquery.are-you-sure.js",
             "jquery.validate.min.js",
             "jquery-migrate-3.4.1.min.js",
+            "jquery.slimscroll.min.js",
             "/oscar/eform/displayImage.do?imagefile=faxControl.js",
             "/oscar/eform/displayImage.do?imagefile=jquery-ui.min.js",
             "printControl.js"
