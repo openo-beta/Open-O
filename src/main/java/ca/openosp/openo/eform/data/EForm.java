@@ -73,6 +73,9 @@ public class EForm extends EFormBase {
     private int needValueInForm = 0;
     private boolean setAP2nd = false;
 
+    // jquery.js, jquery.min.js or jquery-<version>(.min).js; plugins and jQuery UI do not match.
+    private static final Pattern JQUERY_FILE_NAME = Pattern.compile("^jquery(-\\d+(\\.\\d+)*)?(\\.min)?\\.js$", Pattern.CASE_INSENSITIVE);
+
     private static final String EFORM_DEMOGRAPHIC = "eform_demographic";
     private static final String VAR_NAME = "var_name";
     private static final String VAR_VALUE = "var_value";
@@ -992,6 +995,52 @@ public class EForm extends EFormBase {
             html.replace(signatureLoc, signatureLoc + signatureMarker.length(), signatureCode);
             this.formHtml = html.toString();
         }
+    }
+
+    /**
+     * Removes the jQuery script tags the eForm loads itself, so the page has only
+     * OpenO's jQuery, with the plugins the eForm toolbar uses (are-you-sure, jQuery UI).
+     * The eForm's own plugins then attach to OpenO's jQuery. A
+     * "window.jQuery || document.write(...)" fallback is left as is, because it
+     * does not run while OpenO's jQuery is loaded.
+     * Call it after the eForm HTML is set up and before addHeadJavascript.
+     *
+     * @since 2026-12-17
+     */
+    public void removeEFormJQuery() {
+        for (Element script : getDocument().select("script[src]")) {
+            if (isJQueryFile(script.attr("src"))) {
+                script.remove();
+            }
+        }
+    }
+
+    /**
+     * True when the script path, or its imagefile parameter (eForm image folder
+     * files are served by displayImage.do?imagefile=...), names a jQuery file.
+     *
+     * @param src String the script tag's src value
+     * @return boolean true when the file is jQuery itself, false for plugins, jQuery UI and other scripts
+     * @since 2026-12-17
+     */
+    static boolean isJQueryFile(String src) {
+        String[] pathAndQuery = src.split("[?#]", 2);
+        List<String> names = new ArrayList<>();
+        names.add(pathAndQuery[0]);
+        if (pathAndQuery.length > 1) {
+            for (String parameter : pathAndQuery[1].split("&")) {
+                if (parameter.startsWith("imagefile=")) {
+                    names.add(parameter.substring("imagefile=".length()));
+                }
+            }
+        }
+        for (String name : names) {
+            String fileName = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('}')) + 1);
+            if (JQUERY_FILE_NAME.matcher(fileName).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
