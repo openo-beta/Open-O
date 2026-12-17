@@ -114,8 +114,10 @@
      * Ordering is very important.
      * For Javascript: First is last.
      */
+    eForm.removeEFormJQuery();
 
     eForm.addHeadJavascript(request.getContextPath()+"/library/bootstrap/5.0.2/js/bootstrap.bundle.js");
+    eForm.addHeadJavascript(request.getContextPath()+"/eform/eformFloatingToolbar/eform_jquery_reference.js");
     eForm.addHeadJavascript(request.getContextPath()+"/js/jquery.are-you-sure.js");
     eForm.addHeadJavascript(request.getContextPath()+"/library/jquery/jquery-ui-1.12.1.min.js");
     eForm.addHeadJavascript(request.getContextPath()+"/library/jquery/jquery-3.6.4.min.js");

@@ -1,3 +1,14 @@
+/**
+ * Puts OpenO's jQuery back on window.jQuery when an eForm script removed
+ * or replaced it, for example with jQuery.noConflict(true).
+ */
+function restoreOpenoJQuery() {
+	if (window.openoJQuery && window.jQuery !== window.openoJQuery) {
+		window.jQuery = window.openoJQuery;
+	}
+}
+restoreOpenoJQuery();
+
 document.addEventListener("DOMContentLoaded", function(){
 
 
@@ -480,6 +491,9 @@ function remoteEmail() {
  */
 function remotePrint() {
 
+    // Checked before printing, because an eForm's print code can change fields.
+    const needsSave = isNewEForm() || isEFormChanged();
+
     if (typeof formPrint === "function") {
         try {
             console.log("Printing document remotely with formPrint method");
@@ -518,22 +532,59 @@ function remotePrint() {
     }
 
 		/*
-		 * Needs to be saved if this is
-		 * a new eForm or it has been altered.
+		 * A new eForm or a changed one is saved.
+		 * An unchanged saved eForm is saved again only if the user agrees.
 		 */
-		if(typeof needToConfirm !== 'undefined' && needToConfirm) {
-			console.log("eForm needs to be saved.")
+		if (needsSave) {
 			remoteSave();
-		}
-
-		/*
-		 * either the eForm has no dirty form detection, or dirty form
-		 * detection did not flag a change; confirm before saving.
-		 */
-		else if(confirm("You haven't manually edited this document, would you like to save a copy to the patient's chart regardless?")) {
+		} else if (confirm("You haven't manually edited this document, would you like to save a copy to the patient's chart regardless?")) {
 			remoteSave();
 		}
 }
+
+/**
+ * A new eForm has no saved id yet.
+ */
+function isNewEForm() {
+	const fdid = document.getElementById("fdid");
+	return !fdid || !fdid.value;
+}
+
+/**
+ * True when the eForm's own change flag is set, or when any field
+ * differs from its value when the page loaded (clicks, typing, or
+ * values set by the eForm's scripts).
+ */
+function isEFormChanged() {
+	if (typeof needToConfirm !== 'undefined' && needToConfirm) {
+		return true;
+	}
+	const ef = getEForm();
+	if (!ef || !hasChangeTracking()) {
+		return false;
+	}
+	jQuery(ef).trigger('checkform.areYouSure');
+	return ef.classList.contains('dirty');
+}
+
+/**
+ * True when the are-you-sure plugin is loaded on the page's jQuery.
+ */
+function hasChangeTracking() {
+	return typeof jQuery === 'function' && typeof jQuery.fn.areYouSure === 'function';
+}
+
+/*
+ * Remember every field's value once the eForm has finished loading.
+ * Silent, so are-you-sure adds no leave-page prompt of its own.
+ */
+window.addEventListener("load", function () {
+	restoreOpenoJQuery();
+	const ef = getEForm();
+	if (ef && hasChangeTracking()) {
+		jQuery(ef).areYouSure({silent: true});
+	}
+});
 
 function hailMary() {
     console.log("Just do window print.")
