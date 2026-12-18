@@ -1024,7 +1024,9 @@ public class EForm extends EFormBase {
      * @since 2026-12-17
      */
     static boolean isJQueryFile(String src) {
-        String[] pathAndQuery = src.split("[?#]", 2);
+        // The part after # stays in the browser and is not part of the file address.
+        String withoutFragment = src.split("#", 2)[0];
+        String[] pathAndQuery = withoutFragment.split("\\?", 2);
         List<String> names = new ArrayList<>();
         names.add(pathAndQuery[0]);
         if (pathAndQuery.length > 1) {

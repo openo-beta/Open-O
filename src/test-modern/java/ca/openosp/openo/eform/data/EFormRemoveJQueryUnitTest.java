@@ -66,6 +66,8 @@ class EFormRemoveJQueryUnitTest extends OpenOUnitTestBase {
             "https://code.jquery.com/jquery-2.2.1.min.js",
             "https://ajax.googleapis.com/ajax/libs/jquery/1.7.1/jquery.min.js",
             "/oscar/eform/displayImage.do?imagefile=jquery-3.1.0.min.js",
+            "/oscar/eform/displayImage.do?imagefile=jquery-3.1.0.min.js#top",
+            "jquery-1.12.0.min.js#top",
             "${oscar_image_path}jquery-1.12.0.min.js"
     })
     @DisplayName("should match the script when it loads jQuery")
@@ -82,7 +84,8 @@ class EFormRemoveJQueryUnitTest extends OpenOUnitTestBase {
             "jquery.slimscroll.min.js",
             "/oscar/eform/displayImage.do?imagefile=faxControl.js",
             "/oscar/eform/displayImage.do?imagefile=jquery-ui.min.js",
-            "printControl.js"
+            "printControl.js",
+            "printControl.js#imagefile=jquery.min.js"
     })
     @DisplayName("should not match the script when it is not jQuery itself")
     void shouldNotMatchScript_whenItIsNotJQuery(String src) {
