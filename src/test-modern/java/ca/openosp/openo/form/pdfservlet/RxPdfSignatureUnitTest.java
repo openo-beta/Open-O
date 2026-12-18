@@ -11,10 +11,12 @@ import com.itextpdf.text.Image;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
@@ -26,6 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -123,23 +126,35 @@ class RxPdfSignatureUnitTest {
         assertThat(found.getWidth()).isEqualTo(3f);
     }
 
-    @Test
+    @ParameterizedTest
+    @MethodSource("unreadableImages")
     @DisplayName("should give no image when the drawing can't be read")
-    void shouldReturnNull_whenDrawingCannotBeRead() throws IOException {
-        Files.write(drawing.toPath(), new byte[]{1});
+    void shouldReturnNull_whenDrawingCannotBeRead(byte[] unreadable) throws IOException {
+        Files.write(drawing.toPath(), unreadable);
 
         assertThat(rxPdfSignature.find(loggedInInfo, drawing.getPath(), "321", "1")).isNull();
         verifyNoInteractions(prescriptionDao);
     }
 
-    @Test
+    @ParameterizedTest
+    @MethodSource("unreadableImages")
     @DisplayName("should give no image when the saved signature can't be read")
-    void shouldReturnNull_whenSavedSignatureCannotBeRead() {
+    void shouldReturnNull_whenSavedSignatureCannotBeRead(byte[] unreadable) {
         allowRxRead();
         when(prescriptionDao.find(SCRIPT_NO)).thenReturn(prescription(PATIENT, SIGNATURE_ID));
-        when(digitalSignatureManager.getDigitalSignature(SIGNATURE_ID)).thenReturn(signature(PATIENT, new byte[]{1, 2, 3}));
+        when(digitalSignatureManager.getDigitalSignature(SIGNATURE_ID)).thenReturn(signature(PATIENT, unreadable));
 
         assertThat(rxPdfSignature.find(loggedInInfo, null, "321", "1")).isNull();
+    }
+
+    /** iText reports the first as an IOException and the second as an ExceptionConverter. */
+    static Stream<Named<byte[]>> unreadableImages() throws IOException {
+        byte[] badBitDepth = png(3, 5);
+        // The PNG header's bit depth byte; PNG allows 1, 2, 4, 8 and 16
+        badBitDepth[24] = 3;
+        return Stream.of(
+                Named.of("bytes that aren't an image", new byte[]{1, 2, 3}),
+                Named.of("a PNG whose header has an invalid bit depth", badBitDepth));
     }
 
     @ParameterizedTest

@@ -8,6 +8,7 @@ import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
 import com.itextpdf.text.BadElementException;
+import com.itextpdf.text.ExceptionConverter;
 import com.itextpdf.text.Image;
 import org.apache.logging.log4j.Logger;
 
@@ -61,8 +62,9 @@ final class RxPdfSignature {
             }
             byte[] saved = savedSignature(loggedInInfo, scriptId, demographicNo);
             return saved == null ? null : Image.getInstance(saved);
-        } catch (BadElementException | IOException e) {
-            // The PDF still prints without it, signature line and footer included
+        } catch (BadElementException | IOException | ExceptionConverter e) {
+            // iText wraps some decoding errors, such as an unsupported PNG bit depth, in ExceptionConverter.
+            // The PDF still prints without the image, signature line and footer included.
             logger.error("The prescription's signature image couldn't be read", e);
             return null;
         }
