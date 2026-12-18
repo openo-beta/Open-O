@@ -47,12 +47,15 @@ import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.Logger;
 import ca.openosp.openo.commn.dao.FaxConfigDao;
 import ca.openosp.openo.commn.dao.FaxJobDao;
+import ca.openosp.openo.commn.dao.PrescriptionDao;
 import ca.openosp.openo.commn.model.FaxConfig;
 import ca.openosp.openo.commn.model.FaxJob;
 import ca.openosp.openo.commn.model.FaxJob.Direction;
 import ca.openosp.openo.commn.model.PharmacyInfo;
+import ca.openosp.openo.managers.DigitalSignatureManager;
 import ca.openosp.openo.managers.FaxManager;
 import ca.openosp.openo.managers.FaxManager.TransactionType;
+import ca.openosp.openo.managers.SecurityInfoManager;
 import ca.openosp.openo.utility.LocaleUtils;
 import ca.openosp.openo.utility.LoggedInInfo;
 import ca.openosp.openo.utility.MiscUtils;
@@ -73,6 +76,9 @@ public class FrmCustomedPDFServlet extends HttpServlet {
 
     private final FaxConfigDao faxConfigDao = SpringUtils.getBean(FaxConfigDao.class);
     private static FaxManager faxManager = SpringUtils.getBean(FaxManager.class);
+    private final RxPdfSignature rxPdfSignature = new RxPdfSignature(
+            SpringUtils.getBean(PrescriptionDao.class), SpringUtils.getBean(DigitalSignatureManager.class),
+            SpringUtils.getBean(SecurityInfoManager.class));
 
     @Override
     public void service(HttpServletRequest req, HttpServletResponse res) throws javax.servlet.ServletException, java.io.IOException {
@@ -268,7 +274,7 @@ public class FrmCustomedPDFServlet extends HttpServlet {
         private String rxDate;
         private String promoText;
         private Reprint reprint;
-        private String imgPath;
+        private Image signatureImage;
         Locale locale = null;
         private String billingNumber;
 
@@ -282,12 +288,13 @@ public class FrmCustomedPDFServlet extends HttpServlet {
 
         /**
          * @param reprint Reprint the reprint line's details, or null when the prescription isn't a reprint
+         * @param signatureImage Image the signature to put above the signature line, or null for none
          * @throws DocumentException when the font can't be loaded
          * @throws IOException when the font can't be loaded
          */
         public EndPage(String clinicName, String clinicTel, String clinicFax, String patientPhone, String patientCityPostal, String patientAddress,
                        String patientName, String patientDOB, String sigDoctorName, String rxDate, Reprint reprint,
-                       String imgPath, String patientHIN, String patientChartNo, String pracNo, Locale locale,
+                       Image signatureImage, String patientHIN, String patientChartNo, String pracNo, Locale locale,
                        String billingNumber, String pharmacyInfo) throws DocumentException, IOException {
             this.clinicName = clinicName == null ? "" : clinicName;
             this.clinicTel = clinicTel == null ? "" : clinicTel;
@@ -304,7 +311,7 @@ public class FrmCustomedPDFServlet extends HttpServlet {
             if (promoText == null) {
                 promoText = "";
             }
-            this.imgPath = imgPath;
+            this.signatureImage = signatureImage;
             this.patientHIN = patientHIN == null ? "" : patientHIN;
             this.patientChartNo = patientChartNo == null ? "" : patientChartNo;
             this.pracNo = pracNo == null ? "" : pracNo;
@@ -557,15 +564,13 @@ public class FrmCustomedPDFServlet extends HttpServlet {
                  *  with the bottom left corner located at X: 75f Y: -31f
                  *  Also need to account for the height of the signature
                  */
-                // The print window posts an empty imgFile until a signature is drawn.
-                if (this.imgPath != null && !this.imgPath.isEmpty()) {
-                    Image img = Image.getInstance(this.imgPath);
+                if (signatureImage != null) {
                     float imageWidth = 185f;
                     float imageHeight = 40f;
                     // scale the origin image to fix these exact parameters width x height
-                    img.scaleToFit(imageWidth, imageHeight);
+                    signatureImage.scaleToFit(imageWidth, imageHeight);
                     // image, image_width, 0, 0, image_height, x, y
-                    cb.addImage(img, imageWidth, 0, 0, imageHeight, 75f, endPara - 28f);
+                    cb.addImage(signatureImage, imageWidth, 0, 0, imageHeight, 75f, endPara - 28f);
                 }
 
                 /*
@@ -674,9 +679,8 @@ public class FrmCustomedPDFServlet extends HttpServlet {
         String rx = req.getParameter("rx");
         String patientDOB = req.getParameter("patientDOB");
         String showPatientDOB = req.getParameter("showPatientDOB");
-        // Only the signature the user drew in this window goes on the PDF
-        File drawnSignature = DrawnSignatureFile.find(req.getParameter("imgFile"), loggedInInfo.getLoggedInProviderNo());
-        String imgFile = drawnSignature == null ? null : drawnSignature.getPath();
+        Image signatureImage = rxPdfSignature.find(loggedInInfo, req.getParameter("imgFile"),
+                req.getParameter("scriptId"), req.getParameter("demographic_no"));
         String patientHIN = req.getParameter("patientHIN");
         String patientChartNo = req.getParameter("patientChartNo");
         String pracNo = req.getParameter("pracNo");
@@ -746,7 +750,7 @@ public class FrmCustomedPDFServlet extends HttpServlet {
 
         document.setPageSize(pageSize);
 
-        EndPage endPage = new EndPage(clinicName, clinicTel, clinicFax, patientPhone, patientCityPostal, patientAddress, patientName, patientDOB, sigDoctorName, rxDate, reprint, imgFile, patientHIN, patientChartNo, pracNo, locale, billingNumber, pharmacyInfo);
+        EndPage endPage = new EndPage(clinicName, clinicTel, clinicFax, patientPhone, patientCityPostal, patientAddress, patientName, patientDOB, sigDoctorName, rxDate, reprint, signatureImage, patientHIN, patientChartNo, pracNo, locale, billingNumber, pharmacyInfo);
 
         // 285=left margin+width of box, 5f is space for looking nice
         // document.setMargins(15, pageSize.getWidth() - 285f + 5f, 170, 60);// left, right, top , bottom
