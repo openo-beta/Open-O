@@ -40,6 +40,7 @@ public class CaseManagementNoteLink {
     public static final Integer TICKLER = 10;
     public static final Integer APPOINTMENT = 11;
     public static final Integer EMAIL = 12;
+    public static final Integer FAX = 13;
 
     public static final String DISP_PRESCRIP = "Prescriptions";
     public static final String DISP_ALLERGY = "Allergies";

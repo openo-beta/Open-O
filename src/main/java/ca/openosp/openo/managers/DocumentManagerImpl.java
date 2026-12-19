@@ -14,6 +14,7 @@ import java.util.Date;
 import java.util.List;
 
 import ca.openosp.openo.commn.dao.*;
+import ca.openosp.openo.commn.exception.DocumentNotSendableException;
 import ca.openosp.openo.commn.model.*;
 import com.itextpdf.text.DocumentException;
 import org.apache.commons.io.FileUtils;
@@ -107,6 +108,48 @@ public class DocumentManagerImpl implements DocumentManager {
         }
 
         return (result);
+    }
+
+    @Override
+    public Integer getLinkedDemographicNo(LoggedInInfo loggedInInfo, Integer documentId) {
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_edoc", "r", "")) {
+            throw new RuntimeException("Read Access Denied _edoc for provider " + loggedInInfo.getLoggedInProviderNo());
+        }
+        // Not through getCtlDocumentByDocumentId, which writes an audit row: the document view calls this on every load
+        CtlDocument link = ctlDocumentDao.getCtrlDocument(documentId);
+        if (link == null || !link.isDemographicDocument()) {
+            return null;
+        }
+        Integer demographicNo = link.getId().getModuleId();
+        // An uploaded document stays linked to -1 until staff save a patient
+        return demographicNo != null && demographicNo > 0 ? demographicNo : null;
+    }
+
+    @Override
+    public void checkSendable(LoggedInInfo loggedInInfo, Document document, int demographicNo) throws DocumentNotSendableException {
+        if (document == null) {
+            throw new DocumentNotSendableException("It has been deleted.");
+        }
+        // The right renderDocument needs, checked before anything about the document is looked up
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_newCasemgmt.documents", SecurityInfoManager.READ, null)) {
+            throw new SecurityException("missing required sec object (_newCasemgmt.documents)");
+        }
+        Integer linkedDemographicNo = getLinkedDemographicNo(loggedInInfo, document.getDocumentNo());
+        if (linkedDemographicNo == null) {
+            throw new DocumentNotSendableException("It isn't linked to a patient.");
+        }
+        if (!securityInfoManager.hasPrivilege(loggedInInfo, "_edoc", SecurityInfoManager.READ, linkedDemographicNo)) {
+            throw new SecurityException("missing required sec object (_edoc)");
+        }
+        if (!securityInfoManager.isAllowedAccessToPatientRecord(loggedInInfo, linkedDemographicNo)) {
+            throw new SecurityException("Unauthorized access to patient record");
+        }
+        if (document.getStatus() == Document.STATUS_DELETED) {
+            throw new DocumentNotSendableException("It has been deleted.");
+        }
+        if (linkedDemographicNo != demographicNo) {
+            throw new DocumentNotSendableException("It isn't linked to this patient.");
+        }
     }
 
     /**

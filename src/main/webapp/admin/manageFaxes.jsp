@@ -66,6 +66,8 @@
 
     <script type="text/javascript">
 
+        // The filters a Fax ID search ignores
+        var FAX_ID_IGNORED_FILTERS = "#dateBegin, #dateEnd, #autocompletedemo, #demographic_no, select[name=oscarUser], select[name=team], select[name=status]";
 
         $(document).ready(function () {
             $(document).tooltip();
@@ -90,6 +92,9 @@
             $("#reportForm").submit(function (event) {
                 // Stop form from submitting normally
                 event.preventDefault();
+                // The Fax ID box accepts any spaces around the number, but the server trims only ordinary ones
+                var faxId = $("#faxId");
+                faxId.val($.trim(faxId.val()));
                 // Get some values from elements on the page:
                 var data = $(this).serialize();
                 var url = $(this).attr("action");
@@ -101,6 +106,20 @@
                 });
 
                 return false;
+            });
+
+            // A Fax ID search ignores the dates and the other filters, so they're turned off while one is typed: a
+            // disabled control isn't checked against its rules (the dates are required) or sent, and doesn't look
+            // applied. The hover tip says why; it's removed, not blanked, afterwards, since an empty title hides the
+            // browser's "Please fill out this field" tip.
+            $("#faxId").on("input", function () {
+                var byFaxId = $.trim($(this).val()) !== "";
+                var filters = $(FAX_ID_IGNORED_FILTERS).prop("disabled", byFaxId);
+                if (byFaxId) {
+                    filters.attr("title", "Filters disabled when searching by Fax ID");
+                } else {
+                    filters.removeAttr("title");
+                }
             });
         });
 
@@ -262,6 +281,7 @@
         function resetForm() {
             $("#demographic_no").val("");
             $("#reportForm").trigger("reset");
+            $(FAX_ID_IGNORED_FILTERS).prop("disabled", false).removeAttr("title");
             $("#results").empty();
             return false;
         }
@@ -362,6 +382,13 @@
                             }
                         %>
                     </select>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="span3">
+                    <input class="span2" type="text" inputmode="numeric" pattern="^\s*\d{0,9}\s*$" placeholder="Fax ID"
+                           id="faxId" name="faxId"/>
                 </div>
             </div>
 

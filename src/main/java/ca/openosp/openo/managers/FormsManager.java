@@ -66,6 +66,18 @@ public interface FormsManager {
 
     public Path renderForm(HttpServletRequest request, HttpServletResponse response, EctFormData.PatientForm form) throws PDFGenerationException;
 
+    /**
+     * Finds one of the patient's PDF-ready encounter forms, in any version, by its id. Use it only for an id that came
+     * from a PDF-ready form, since a form's id is only unique within its form's table.
+     *
+     * @param loggedInInfo LoggedInInfo the current user's session information
+     * @param formId Integer the form's id in its form table
+     * @param demographicNo Integer the patient the form belongs to
+     * @return PatientForm the form with its name, table and created and edited dates, or null if the patient has no
+     *         PDF-ready form with that id
+     * @throws RuntimeException if the user may not read forms (_form)
+     * @since 2024-03-05
+     */
     public PatientForm getFormById(LoggedInInfo loggedInInfo, Integer formId, Integer demographicNo);
 }
 

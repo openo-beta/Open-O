@@ -8,11 +8,14 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import org.apache.logging.log4j.Logger;
+import ca.openosp.openo.commn.exception.DocumentNotSendableException;
+import ca.openosp.openo.commn.model.EmailAttachment;
 import ca.openosp.openo.commn.model.EmailLog;
 import ca.openosp.openo.commn.model.EmailLog.EmailStatus;
 import ca.openosp.openo.email.core.EmailAttachmentSettings;
 import ca.openosp.openo.email.core.EmailComposeStore;
 import ca.openosp.openo.email.core.EmailData;
+import ca.openosp.openo.managers.DocumentManager;
 import ca.openosp.openo.managers.EformDataManager;
 import ca.openosp.openo.managers.EmailManager;
 import ca.openosp.openo.utility.LoggedInInfo;
@@ -59,6 +62,7 @@ public class EmailSend2Action extends ActionSupport {
     private static final Logger logger = MiscUtils.getLogger();
     private EmailManager emailManager = SpringUtils.getBean(EmailManager.class);
     private EformDataManager eformDataManager = SpringUtils.getBean(EformDataManager.class);
+    private DocumentManager documentManager = SpringUtils.getBean(DocumentManager.class);
 
     /**
      * Main execution method that routes to specific email handling methods based on the "method" request parameter.
@@ -101,8 +105,9 @@ public class EmailSend2Action extends ActionSupport {
     public String sendEFormEmail() {
         LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
         EmailComposeStore.Entry entry = takeComposeEntry();
-        if (entry == null) {
-            return refuseSend();
+        String refusal = whyNotSendable(loggedInInfo, entry);
+        if (refusal != null) {
+            return refuseSend(refusal);
         }
         EmailLog emailLog = sendEntry(loggedInInfo, entry);
 
@@ -126,17 +131,20 @@ public class EmailSend2Action extends ActionSupport {
      * the email is not associated with an EForm, such as resending an old email. It handles:</p>
      * <ul>
      *   <li>Taking the patient and attachments stored under the compose page's key; the email is not sent when the key is unknown or already used</li>
+     *   <li>For a document from the document view, checking again that it can be sent</li>
      *   <li>Processing the email send operation via EmailManager</li>
      *   <li>Setting request attributes for success status and email log</li>
      * </ul>
      *
      * @return String Struts2 SUCCESS result for rendering the email result page
+     * @throws SecurityException if the user may no longer read the document or open the patient's record
      */
     public String sendDirectEmail() {
         LoggedInInfo loggedInInfo = LoggedInInfo.getLoggedInInfoFromSession(request);
         EmailComposeStore.Entry entry = takeComposeEntry();
-        if (entry == null) {
-            return refuseSend();
+        String refusal = whyNotSendable(loggedInInfo, entry);
+        if (refusal != null) {
+            return refuseSend(refusal);
         }
         EmailLog emailLog = sendEntry(loggedInInfo, entry);
         boolean isEmailSuccessful = emailLog.getStatus() == EmailStatus.SUCCESS;
@@ -153,6 +161,7 @@ public class EmailSend2Action extends ActionSupport {
      *   <li>Removing the entry stored under this compose page's key</li>
      *   <li>Reading the transaction type from the request</li>
      *   <li>For EFORM transactions: redirects to the EForm display page with original form data</li>
+     *   <li>For DOCUMENT transactions: the DOCUMENT result closes the popup opened from the document view</li>
      * </ul>
      *
      * @return String Struts2 result identifier matching the transaction type name
@@ -212,13 +221,45 @@ public class EmailSend2Action extends ActionSupport {
     }
 
     /**
-     * Shows the "already used or expired" message on the compose page instead of sending the email.
+     * Says why this compose page's email can't be sent, or null when it can.
      *
+     * <p>It can't when the page's key is missing, unknown or already used. A document emailed from the document view
+     * must also still pass the rule the page was opened with, since it may have been deleted or moved to another
+     * patient's chart since.</p>
+     *
+     * @param loggedInInfo LoggedInInfo the logged in user
+     * @param entry EmailComposeStore.Entry the entry taken for this compose page, or null when there was none
+     * @return String the reason for the compose page to show, or null when the email can be sent
+     * @throws SecurityException if the user may no longer read the document or open the patient's record
+     */
+    private String whyNotSendable(LoggedInInfo loggedInInfo, EmailComposeStore.Entry entry) {
+        if (entry == null) {
+            return "This email page has already been used or has expired, so nothing was sent just now. If you already pressed Send, check Manage Emails or the patient's chart before sending again.";
+        }
+        if (entry.transactionType() == EmailLog.TransactionType.DOCUMENT) {
+            // The compose page stored the patient's number, from the int it was given
+            int demographicNo = Integer.parseInt(entry.demographicNo());
+            try {
+                // A document email's one attachment is the document
+                for (EmailAttachment attachment : entry.attachments()) {
+                    documentManager.checkSendable(loggedInInfo, documentManager.getDocument(loggedInInfo, attachment.getDocumentId()), demographicNo);
+                }
+            } catch (DocumentNotSendableException e) {
+                return EmailCompose2Action.DOCUMENT_NOT_EMAILED + e.getMessage();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Shows why the email wasn't sent on the compose page, instead of sending it.
+     *
+     * @param message String the reason; the compose page turns each literal \n into a line break
      * @return String Struts2 SUCCESS result; the compose page shows the message and closes
      */
-    private String refuseSend() {
+    private String refuseSend(String message) {
         request.setAttribute("isEmailError", true);
-        request.setAttribute("emailErrorMessage", "This email page has already been used or has expired, so nothing was sent just now. If you already pressed Send, check Manage Emails or the patient's chart before sending again.");
+        request.setAttribute("emailErrorMessage", message);
         return SUCCESS;
     }
 

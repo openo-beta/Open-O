@@ -29,6 +29,7 @@ import java.util.Date;
 
 import ca.openosp.openo.commn.model.FaxJob.STATUS;
 
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -51,6 +52,22 @@ public class FaxRecipient {
     public FaxRecipient(String name, String fax) {
         this.name = name;
         this.setFax(fax);
+    }
+
+    /**
+     * This recipient as the fax window posts a copy in its {@code copyToRecipients} field: the members of a JSON
+     * object, {@code "name":"…","fax":"…"}, which {@link #FaxRecipient(ObjectNode)} reads back. Both values are
+     * JSON-escaped, so a quote or backslash in a name doesn't break the field.
+     *
+     * @return String the JSON members, without the braces; a missing name or fax is empty
+     * @since 2026-12-03
+     */
+    public String toCopyToValue() {
+        return "\"name\":\"" + jsonEscaped(name) + "\",\"fax\":\"" + jsonEscaped(fax) + "\"";
+    }
+
+    private static String jsonEscaped(String value) {
+        return value == null ? "" : new String(JsonStringEncoder.getInstance().quoteAsString(value));
     }
 
     

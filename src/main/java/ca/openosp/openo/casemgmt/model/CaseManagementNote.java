@@ -523,6 +523,16 @@ public class CaseManagementNote extends BaseObject {
         return isLinkTo(CaseManagementNoteLink.EMAIL);
     }
 
+    /**
+     * Whether this is a Fax Note: the record the OSCAR Fax window charts when it queues a fax.
+     *
+     * @return boolean true when the note is linked to the fax jobs it records
+     * @since 2026-11-30
+     */
+    public boolean isFaxNote() {
+        return isLinkTo(CaseManagementNoteLink.FAX);
+    }
+
     public boolean isRxAnnotation() {
         return isLinkTo(CaseManagementNoteLink.DRUGS);
     }

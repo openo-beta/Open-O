@@ -337,32 +337,19 @@ public class FormsManagerImpl implements FormsManager {
         return formTransportContainer;
     }
 
-    /**
-     * Please refrain from using this method unless your form ID is sourced from PDF-ready forms, as the form ID alone is not guaranteed to be unique.
-     * Fetch a specific form by providing both the form ID and name, as they collectively ensure accurate identification.
-     */
+    @Override
     public PatientForm getFormById(LoggedInInfo loggedInInfo, Integer formId, Integer demographicNo) {
         if (!securityInfoManager.hasPrivilege(loggedInInfo, "_form", SecurityInfoManager.READ, null)) {
             throw new RuntimeException("missing required sec object (_form)");
         }
 
-        PatientForm patientForm = null;
-        List<EncounterForm> encounterFormList = getAllEncounterForms();
-        List<String> pdfReadyFormList = getPDFReadyFormNames();
-
-        for (EncounterForm encounterForm : encounterFormList) {
-            String formName = encounterForm.getFormName();
-            String table = encounterForm.getFormTable();
-            if (!pdfReadyFormList.contains(formName)) {
-                continue;
-            }
-            patientForm = new PatientForm(table, formName, formId, demographicNo);
-            if (patientForm != null) {
-                break;
+        String id = String.valueOf(formId);
+        for (PatientForm patientForm : processEncounterForms(loggedInInfo, demographicNo, true, true)) {
+            if (patientForm.getFormId().equals(id)) {
+                return patientForm;
             }
         }
-
-        return patientForm;
+        return null;
     }
 
 }

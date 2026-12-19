@@ -173,6 +173,11 @@ public class NoteDisplayLocal implements NoteDisplay {
         return (caseManagementNote.isEmailNote());
     }
 
+    @Override
+    public boolean isFaxNote() {
+        return caseManagementNote.isFaxNote();
+    }
+
     public CaseManagementNoteLink getNoteLink() {
         CaseManagementNoteLinkDAO cmDao = (CaseManagementNoteLinkDAO) SpringUtils.getBean(CaseManagementNoteLinkDAO.class);
         return cmDao.getLastLinkByNote(caseManagementNote.getId());
