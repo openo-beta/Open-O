@@ -531,6 +531,11 @@ function remotePrint() {
         hailMary()
     }
 
+		// The admin preview has no patient and cannot be saved.
+		if (isPreview()) {
+			return;
+		}
+
 		/*
 		 * A new eForm or a changed one is saved.
 		 * An unchanged saved eForm is saved again only if the user agrees.
@@ -540,6 +545,14 @@ function remotePrint() {
 		} else if (confirm("You haven't manually edited this document, would you like to save a copy to the patient's chart regardless?")) {
 			remoteSave();
 		}
+}
+
+/**
+ * The admin preview opens an eForm with demographic -1 and no save action.
+ */
+function isPreview() {
+	const demographicNo = document.getElementById("demographicNo");
+	return !!demographicNo && demographicNo.value === "-1";
 }
 
 /**
