@@ -247,6 +247,26 @@
         table tr td:first-child label[for="ticklerMessage"] {
           padding-top: 7px;
         }
+
+        /* HIN and Email on one line under the demographic name */
+        .demo-info {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .demo-info label {
+            margin: 0;
+        }
+        .demo-info-separator {
+            color: #ccc;
+            margin: 0 8px;
+        }
+
+        /* Tighter quick-pick buttons so the message box keeps its height on smaller
+           screens. ID selectors beat dateTimeQuickPick.css, which loads after this block. */
+        #quickPickDateOptions a, #todayButton {
+            padding: 5px;
+        }
       </style>
       <link href="<%=request.getContextPath()%>/share/css/dateTimeQuickPick.css" rel="stylesheet" type="text/css" />
       <link href="<%= request.getContextPath() %>/library/bootstrap/3.0.0/css/bootstrap.css" rel="stylesheet" type="text/css">
@@ -640,6 +660,24 @@
 
                     </td>
                 </tr>
+                <% if (showDemoInfo) { %>
+                <tr>
+                    <td></td>
+                    <td>
+                        <div class="demo-info">
+                            <label>
+                              <fmt:message key="demographic.patient.context.hin"/>:
+                            </label>
+                            <span id="demoHin"><%=Encode.forHtmlContent(demoHin)%></span>
+                            <span class="demo-info-separator">|</span>
+                            <label>
+                              <fmt:message key="tickler.ticklerEdit.email"/>:
+                            </label>
+                            <span id="demoEmail"><%=Encode.forHtmlContent(demoEmail)%></span>
+                        </div>
+                    </td>
+                </tr>
+                <% } %>
             </table>
         </form>
         <form name="serviceform" id="serviceform" method="post">
@@ -816,16 +854,6 @@
                       <textarea name="ticklerMessage" id="ticklerMessage" class="form-control"></textarea>
                     </td>
                 </tr>
-                <% if (showDemoInfo) { %>
-                <tr>
-                    <td><label for="demoHin"><fmt:message key="demographic.patient.context.hin"/>:</label></td>
-                    <td><input type="text" class="form-control" id="demoHin" readonly value="<%=Encode.forHtmlAttribute(demoHin)%>"></td>
-                </tr>
-                <tr>
-                    <td><label for="demoEmail"><fmt:message key="tickler.ticklerEdit.email"/>:</label></td>
-                    <td><input type="text" class="form-control" id="demoEmail" readonly value="<%=Encode.forHtmlAttribute(demoEmail)%>"></td>
-                </tr>
-                <% } %>
                 <tr>
                     <td><label>Attachments:</label></td>
                     <td class="attachments-cell">
