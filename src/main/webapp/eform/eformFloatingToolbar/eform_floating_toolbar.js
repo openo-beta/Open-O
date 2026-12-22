@@ -212,17 +212,28 @@ jQuery(document).on('click', '*[data-poload]', function () {
     trigger.data('poload', context + '/previewDocs.do?method=fetchEFormDocuments&demographicNo=' + demographicNo + '&fdid=' + fdid);
     trigger.off('click');
     let title = trigger.attr("title");
-    jQuery("#attachDocumentDisplay").load(trigger.data('poload'), function (response, status, xhr) {
-        // Also covers a successful response without the picker, such as the login page after a session timeout.
-        if (jQuery('#attachDocumentsForm').length === 0 || status === "error") {
-            // Destroy rather than close: beforeClose would rebuild the attachments from a list that never loaded.
-            jQuery(this).dialog("destroy").empty();
-            setToolbarLocked(false);
-            alert("The attachment list could not be loaded. Attachments on this eForm have not been changed. Please try again.");
-            return;
-        }
+    // Start empty, so the list from an earlier opening can't be used while the new one is loading.
+    const attachDocumentDisplay = jQuery("#attachDocumentDisplay").empty();
+    const listRequest = jQuery.ajax({
+        url: trigger.data('poload'),
+        dataType: "html",
+        complete: function (xhr, status) {
+            // Cancelled by beforeClose: the window was closed before the list arrived.
+            if (status === "abort") {
+                return;
+            }
 
-        if (status === "success") {
+            if (status === "success") {
+                attachDocumentDisplay.html(xhr.responseText);
+            }
+
+            // Also covers a successful response without the list, such as the login page after a session timeout.
+            if (jQuery('#attachDocumentsForm').length === 0) {
+                attachDocumentDisplay.empty().dialog("close");
+                alert("The attachment list could not be loaded. Attachments on this eForm have not been changed. Please try again.");
+                return;
+            }
+
             jQuery('#attachDocumentList').find(".delegateAttachment").each(function (index, data) {
                 let delegateKey = this.id.split("_")[1];
 
@@ -258,7 +269,9 @@ jQuery(document).on('click', '*[data-poload]', function () {
 
             syncPreCheckedToDelegates('#attachDocumentList', false);
         }
-    }).dialog({
+    });
+
+    attachDocumentDisplay.dialog({
         title: title,
         modal: true,
         closeText: "Save and Close",
@@ -285,6 +298,13 @@ jQuery(document).on('click', '*[data-poload]', function () {
 
         beforeClose: function (event, ui) {
             // before the dialog is closed:
+
+            // The list never loaded, so there is no selection to apply: keep the eForm's attachments as they are.
+            if (jQuery('#attachDocumentsForm').length === 0) {
+                listRequest.abort();
+                setToolbarLocked(false);
+                return;
+            }
 
             if (!confirmPrivateDocsIfAny('#attachDocumentsForm')) {
                 return false;
