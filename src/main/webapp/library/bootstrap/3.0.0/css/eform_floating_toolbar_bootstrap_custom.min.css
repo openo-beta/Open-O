@@ -2644,10 +2644,12 @@ div#eform_floating_toolbar * {
 	padding-bottom: 2px;
 }
 
-/* To disable floating toolbar */
-.disabled-toolbar {
-	pointer-events: none; 
-	cursor: not-allowed; 
+/* To disable floating toolbar. The ids are needed to outrank "#toolbarWrapper * { all: revert }".
+   Targets the nav only, so the loading spinner (also inside the toolbar) is not darkened.
+   brightness(0.6) matches the 40% black overlay behind the attachment window. */
+#toolbarWrapper .disabled-toolbar #eform_floating_toolbar_nav {
+	pointer-events: none;
+	filter: brightness(0.6);
 }
 
 /* Loading screen */

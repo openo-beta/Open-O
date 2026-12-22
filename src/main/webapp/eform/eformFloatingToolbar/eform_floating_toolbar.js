@@ -212,11 +212,27 @@ jQuery(document).on('click', '*[data-poload]', function () {
     trigger.data('poload', context + '/previewDocs.do?method=fetchEFormDocuments&demographicNo=' + demographicNo + '&fdid=' + fdid);
     trigger.off('click');
     let title = trigger.attr("title");
-    jQuery("#attachDocumentDisplay").load(trigger.data('poload'), function (response, status, xhr) {
-        if (status === "success") {
-            // Disable the floating toolbar when the attachment window opens
-            const eformFloatingToolbar = document.getElementById("eform_floating_toolbar");
-            eformFloatingToolbar.classList.add("disabled-toolbar");
+    // Start empty, so the list from an earlier opening can't be used while the new one is loading.
+    const attachDocumentDisplay = jQuery("#attachDocumentDisplay").empty();
+    const listRequest = jQuery.ajax({
+        url: trigger.data('poload'),
+        dataType: "html",
+        complete: function (xhr, status) {
+            // Cancelled by beforeClose: the window was closed before the list arrived.
+            if (status === "abort") {
+                return;
+            }
+
+            if (status === "success") {
+                attachDocumentDisplay.html(xhr.responseText);
+            }
+
+            // Also covers a successful response without the list, such as the login page after a session timeout.
+            if (jQuery('#attachDocumentsForm').length === 0) {
+                attachDocumentDisplay.empty().dialog("close");
+                alert("The attachment list could not be loaded. Attachments on this eForm have not been changed. Please try again.");
+                return;
+            }
 
             jQuery('#attachDocumentList').find(".delegateAttachment").each(function (index, data) {
                 let delegateKey = this.id.split("_")[1];
@@ -253,7 +269,9 @@ jQuery(document).on('click', '*[data-poload]', function () {
 
             syncPreCheckedToDelegates('#attachDocumentList', false);
         }
-    }).dialog({
+    });
+
+    attachDocumentDisplay.dialog({
         title: title,
         modal: true,
         closeText: "Save and Close",
@@ -270,10 +288,23 @@ jQuery(document).on('click', '*[data-poload]', function () {
             closeBtn.removeClass("ui-button-icon-only");
             closeBtn.addClass("save-and-close-button");
             closeBtn.html("Save and Close");
+
+            // Same grey as .tickler-overlay; the jQuery UI theme's own overlay is almost invisible.
+            jQuery(".ui-widget-overlay").last().css({background: "#000", opacity: 0.4});
+
+            // The toolbar sits above the overlay, so it has to be locked separately.
+            setToolbarLocked(true);
         },
 
         beforeClose: function (event, ui) {
             // before the dialog is closed:
+
+            // The list never loaded, so there is no selection to apply: keep the eForm's attachments as they are.
+            if (jQuery('#attachDocumentsForm').length === 0) {
+                listRequest.abort();
+                setToolbarLocked(false);
+                return;
+            }
 
             if (!confirmPrivateDocsIfAny('#attachDocumentsForm')) {
                 return false;
@@ -301,12 +332,18 @@ jQuery(document).on('click', '*[data-poload]', function () {
             // show total attachments
             jQuery('#remoteTotalAttachments').empty().append(jQuery('.delegateAttachment').length);
 
-            // Enable the floating toolbar when the attachment window closes
-            const eformFloatingToolbar = document.getElementById("eform_floating_toolbar");
-            eformFloatingToolbar.classList.remove("disabled-toolbar");
+            setToolbarLocked(false);
         }
     });
 });
+
+/**
+ * Locks or unlocks the floating toolbar. It stays locked while the attachment window is open, because
+ * selected attachments only reach the eForm once that window is closed.
+ */
+function setToolbarLocked(locked) {
+    document.getElementById("eform_floating_toolbar").classList.toggle("disabled-toolbar", locked);
+}
 
 /**
  * This function adds the old form to the attachment window only if that form is displayed in the consultForm/eForm attachments.
