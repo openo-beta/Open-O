@@ -213,11 +213,16 @@ jQuery(document).on('click', '*[data-poload]', function () {
     trigger.off('click');
     let title = trigger.attr("title");
     jQuery("#attachDocumentDisplay").load(trigger.data('poload'), function (response, status, xhr) {
-        if (status === "success") {
-            // Disable the floating toolbar when the attachment window opens
-            const eformFloatingToolbar = document.getElementById("eform_floating_toolbar");
-            eformFloatingToolbar.classList.add("disabled-toolbar");
+        // Also covers a successful response without the picker, such as the login page after a session timeout.
+        if (jQuery('#attachDocumentsForm').length === 0 || status === "error") {
+            // Destroy rather than close: beforeClose would rebuild the attachments from a list that never loaded.
+            jQuery(this).dialog("destroy").empty();
+            setToolbarLocked(false);
+            alert("The attachment list could not be loaded. Attachments on this eForm have not been changed. Please try again.");
+            return;
+        }
 
+        if (status === "success") {
             jQuery('#attachDocumentList').find(".delegateAttachment").each(function (index, data) {
                 let delegateKey = this.id.split("_")[1];
 
@@ -270,6 +275,12 @@ jQuery(document).on('click', '*[data-poload]', function () {
             closeBtn.removeClass("ui-button-icon-only");
             closeBtn.addClass("save-and-close-button");
             closeBtn.html("Save and Close");
+
+            // Same grey as .tickler-overlay; the jQuery UI theme's own overlay is almost invisible.
+            jQuery(".ui-widget-overlay").last().css({background: "#000", opacity: 0.4});
+
+            // The toolbar sits above the overlay, so it has to be locked separately.
+            setToolbarLocked(true);
         },
 
         beforeClose: function (event, ui) {
@@ -301,12 +312,18 @@ jQuery(document).on('click', '*[data-poload]', function () {
             // show total attachments
             jQuery('#remoteTotalAttachments').empty().append(jQuery('.delegateAttachment').length);
 
-            // Enable the floating toolbar when the attachment window closes
-            const eformFloatingToolbar = document.getElementById("eform_floating_toolbar");
-            eformFloatingToolbar.classList.remove("disabled-toolbar");
+            setToolbarLocked(false);
         }
     });
 });
+
+/**
+ * Locks or unlocks the floating toolbar. It stays locked while the attachment window is open, because
+ * selected attachments only reach the eForm once that window is closed.
+ */
+function setToolbarLocked(locked) {
+    document.getElementById("eform_floating_toolbar").classList.toggle("disabled-toolbar", locked);
+}
 
 /**
  * This function adds the old form to the attachment window only if that form is displayed in the consultForm/eForm attachments.

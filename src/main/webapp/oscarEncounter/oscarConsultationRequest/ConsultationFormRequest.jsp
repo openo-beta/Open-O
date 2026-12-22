@@ -3365,6 +3365,9 @@ if (userAgent != null) {
                         closeBtn.removeClass("ui-button-icon-only");
                         closeBtn.addClass("save-and-close-button");
                         closeBtn.html("Save and Close");
+
+                        // Same grey as the eForm attachment window; the jQuery UI theme's own overlay is almost invisible.
+                        jQuery(".ui-widget-overlay").last().css({background: "#000", opacity: 0.4});
                     },
 
                     beforeClose: function (event, ui) {
