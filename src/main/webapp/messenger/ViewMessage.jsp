@@ -700,7 +700,7 @@
         </table>
     </form>
     <% String bodyTextAsHTML = (String) session.getAttribute("viewMessageMessage");
-        bodyTextAsHTML = bodyTextAsHTML.replaceAll("\n|\r\n?", "<br/>"); %>
+        bodyTextAsHTML = Encode.forHtml(bodyTextAsHTML).replaceAll("\n|\r\n?", "<br/>"); %>
     <p class="NotDisplayable Printable"><%=bodyTextAsHTML%>
     </p>
 

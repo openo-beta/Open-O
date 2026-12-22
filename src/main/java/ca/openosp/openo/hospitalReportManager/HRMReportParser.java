@@ -307,10 +307,22 @@ public class HRMReportParser {
             if (sameReportDifferentRecipientReportList != null && sameReportDifferentRecipientReportList.size() > 0) {
                 logger.info("Same Report Different Recipient, for file:" + report.getFileLocation());
                 HRMDocument existingDocument = sameReportDifferentRecipientReportList.get(0);
-                HRMReportParser.routeReportToProvider(existingDocument, report);
                 ctx.setDocument(existingDocument);
-                ctx.addWarning("This report has already been received for a different recipient and has been"
-                        + " flagged as a duplicate. The recipient has been added to the report already on file.");
+                List<String> routeWarnings = new ArrayList<>();
+                boolean routeSuccess = routeReportToProvider(report, existingDocument.getId(), routeWarnings);
+                ctx.addWarnings(routeWarnings);
+                if (routeSuccess) {
+                    ctx.addWarning("This report has already been received for a different recipient and has been"
+                            + " flagged as a duplicate. The recipient has been added to the report already on file.");
+                } else {
+                    // Only the first copy for an unmatched recipient adds the name and sends the message
+                    if (addUnmatchedProvider(existingDocument, report)) {
+                        notifyProviderUnmatched(loggedInInfo, report, routeWarnings);
+                    }
+                    ctx.addWarning("This report has already been received for a different recipient and has been"
+                            + " flagged as a duplicate. The recipient could not be linked to a provider and is listed"
+                            + " under Unmatched Providers on the report already on file.");
+                }
             } else {
                 // New report or changed report
                 hrmDocumentDao.persist(document);
@@ -335,13 +347,8 @@ public class HRMReportParser {
 				ctx.addWarnings(routeWarnings);
 				if (!routeSuccess) {
 
-					logger.info("Adding the provider name to the list of unidentified providers, for file:"+report.getFileLocation());
-
-					// Add the provider name to the list of unidentified providers for this report
-					document.setUnmatchedProviders((document.getUnmatchedProviders() != null ? document.getUnmatchedProviders() : "") + "|" + ((report.getDeliverToUserIdLastName()!=null)?report.getDeliverToUserIdLastName() + ", " + report.getDeliverToUserIdFirstName():report.getDeliverToUserId()) + " (" + report.getDeliverToUserId() + ")");
-					hrmDocumentDao.merge(document);
-					// Route this report to the "system" user so that a search for "all" in the inbox will come up with them
-					HRMReportParser.routeReportToProvider(document.getId(), "-1");
+					addUnmatchedProvider(document, report);
+					notifyProviderUnmatched(loggedInInfo, report, routeWarnings);
 				}
 
                 HRMReportParser.routeReportToSubClass(report, document.getId());
@@ -977,6 +984,68 @@ public class HRMReportParser {
 
         hrmDocumentToDemographicDao.merge(demographicRouting);
 
+    }
+
+    /**
+     * Adds the report's recipient to the document's Unmatched Providers and puts the document in the
+     * "No Provider" list. Does nothing when that recipient is already listed on the document.
+     *
+     * @param document HRMDocument the saved report the recipient belongs to
+     * @param report HRMReport the received file naming the recipient
+     * @return boolean true when the recipient was added, false when it was already listed
+     */
+    private static boolean addUnmatchedProvider(HRMDocument document, HRMReport report) {
+        String unmatchedProviders = document.getUnmatchedProviders() != null ? document.getUnmatchedProviders() : "";
+        String recipientId = " (" + report.getDeliverToUserId() + ")";
+        for (String entry : unmatchedProviders.split("\\|")) {
+            if (entry.endsWith(recipientId)) {
+                return false;
+            }
+        }
+
+        logger.info("Adding the provider name to the list of unidentified providers, for file:" + report.getFileLocation());
+        String name = report.getDeliverToUserIdLastName() != null
+                ? report.getDeliverToUserIdLastName() + ", " + report.getDeliverToUserIdFirstName()
+                : report.getDeliverToUserId();
+        document.setUnmatchedProviders(unmatchedProviders + "|" + name + recipientId);
+        HRMDocumentDao hrmDocumentDao = SpringUtils.getBean(HRMDocumentDao.class);
+        hrmDocumentDao.merge(document);
+
+        // Route this report to the "system" user so that a search for "all" in the inbox will come up with them
+        routeReportToProvider(document.getId(), "-1");
+        return true;
+    }
+
+    /**
+     * Sends the HRM administrators a Messenger message when a report could not be linked to the
+     * provider it is addressed to. A failure to send is logged and does not stop the import.
+     *
+     * @param loggedInInfo LoggedInInfo the current session
+     * @param report HRMReport the report that was not linked to a provider
+     * @param reasons List&lt;String&gt; the routing warnings raised for the report, may be empty
+     */
+    private static void notifyProviderUnmatched(LoggedInInfo loggedInInfo, HRMReport report, List<String> reasons) {
+        try {
+            StringBuilder message = new StringBuilder("OpenO received an HRM report that could not be linked to a provider.\n");
+            message.append("\nDeliverToUserID: ").append(report.getDeliverToUserId());
+            message.append("\nProvider named in the report: ").append(report.getDeliveryToUserIdFormattedName());
+            message.append("\nSending Facility: ").append(report.getSendingFacilityId());
+            message.append("\nReport Number: ").append(report.getSendingFacilityReportNo());
+            message.append("\n");
+
+            if (reasons.isEmpty()) {
+                message.append("\nNo provider has a College ID that matches the DeliverToUserID.");
+            }
+            for (String reason : reasons) {
+                message.append("\n").append(reason);
+            }
+
+            message.append("\n\nThe report was saved. To link it, open it from the Inbox under \"No Provider\" and add the provider under \"Assigned Providers\".");
+
+            SFTPConnector.notifyHrmAdmin(loggedInInfo, "HRM Report Not Linked to a Provider", message.toString());
+        } catch (Exception e) {
+            logger.error("Could not send the unmatched provider message for an HRM report", e);
+        }
     }
 
     private static void warnIfSendingFacilityNotRegistered(LoggedInInfo loggedInInfo, String sendingFacilityId) {

@@ -17,9 +17,11 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.FileHandler;
 import java.util.logging.Logger;
 
@@ -745,15 +747,29 @@ public class SFTPConnector {
                 : errorMsg;
         String message = "OpenO attempted to perform a fetch of HRM data at " + new Date() + " but there was an error during the task.\n\nSee below and HRM log for further details:\n" + errorDetails
                 + "\n\nTo stop receiving these notifications for the current outage, open the \"Hospital Report Manager (HRM) Status\" page under Administration and click \"I don't want to receive any more HRM outage messages for this outage instance\". Notifications resume automatically after the next successful fetch.";
-        notifyHrmAdmin(loggedInInfo, "HRM Retrieval Error", message);
+        notifyHrmAdmin(loggedInInfo, "HRM Retrieval Error", message, true);
     }
 
+    /**
+     * Sends a Messenger message to the logged-in user and every HRM administrator, including those
+     * who muted the current outage, because the mute is for outage messages only.
+     *
+     * @param loggedInInfo LoggedInInfo the current session, may be null for the scheduled fetch
+     * @param subject String the message subject
+     * @param message String the message body
+     */
     public static void notifyHrmAdmin(LoggedInInfo loggedInInfo, String subject, String message) {
+        notifyHrmAdmin(loggedInInfo, subject, message, false);
+    }
+
+    private static void notifyHrmAdmin(LoggedInInfo loggedInInfo, String subject, String message, boolean outageMessage) {
+        // Providers who muted the current outage are left out of outage messages only
+        Set<String> muted = outageMessage ? doNotSentMsgForOuttage : Collections.<String>emptySet();
         HashSet<String> sendToProviderList = new HashSet<String>();
 
         if (loggedInInfo != null && loggedInInfo.getLoggedInProvider() != null) {
             String providerNoTemp = loggedInInfo.getLoggedInProviderNo();
-            if (!doNotSentMsgForOuttage.contains(providerNoTemp)) sendToProviderList.add(providerNoTemp);
+            if (!muted.contains(providerNoTemp)) sendToProviderList.add(providerNoTemp);
         }
 
         //load all _hrm.administrators
@@ -765,7 +781,7 @@ public class SFTPConnector {
                 for (SecUserRole sur : secUserRoleDao.getSecUserRolesByRoleName(sop.getId().getRoleUserGroup())) {
                     if (sur.getActive()) {
 
-                        if (!doNotSentMsgForOuttage.contains(sur.getProviderNo())) {
+                        if (!muted.contains(sur.getProviderNo())) {
                             sendToProviderList.add(sur.getProviderNo());
                         }
                     }
@@ -776,7 +792,7 @@ public class SFTPConnector {
 
         if (sendToProviderList.size() == 0) {
             String providerNoTemp = "999998";
-            if (!doNotSentMsgForOuttage.contains(providerNoTemp)) {
+            if (!muted.contains(providerNoTemp)) {
                 sendToProviderList.add(providerNoTemp);
             }
         }
