@@ -44,9 +44,5 @@ CLAUDE.md
 .factorypath
 .project
 
-# Docusaurus
-/website/node_modules/
 /node_modules/
-/website/build/
-/website/.docusaurus/
 /src/test/resources/over_ride_config.properties

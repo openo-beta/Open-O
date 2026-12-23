@@ -15,10 +15,6 @@ BUILD & DEPLOY COMMANDS:
   make lock               Update Maven dependency lock file
   make help               Show make command usage
 
-DOCUMENTATION COMMANDS:
-  make docs               Generate all docs and build static site
-  make docs-serve         Start Docusaurus dev server (port 3000)
-
 SERVER MANAGEMENT:
   server start            Start Tomcat server
   server stop             Stop Tomcat server  
@@ -57,7 +53,6 @@ CONTAINER PORTS:
   Main app:  http://localhost:8080
   Debug:     http://localhost:8000
   Database:  localhost:3306
-  Docs:      http://localhost:3000
 
 HEALTHCARE EMR CONTEXT:
   • Project: OpenO EMR (NOT OSCAR EMR)

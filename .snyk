@@ -27,9 +27,6 @@ exclude:
     - 'src/main/webapp/js/jquery*.js'
     - 'src/main/webapp/library/**'
 
-    # Generated Javadoc output. Regenerated on every build.
-    - 'docs/static/javadoc/**'
-
     # Generated SOAP client stubs (wsimport output). Regenerated from WSDL and
     # only used by internal integration test harnesses.
     - 'src/main/java/ca/openosp/openo/caisi_integrator/ws/*_Client.java'
