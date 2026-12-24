@@ -110,9 +110,9 @@ document.addEventListener("DOMContentLoaded", function(){
 	}
 	});
 
-// True while a toolbar Save runs the eForm's own submit code.
+// True while remoteSave() runs the eForm's own save code, so window.onerror knows an error broke a Save.
 var eformSaveRunning = false;
-// The eForm's own script error during the current Save, null when none.
+// The first eForm script error of the current Save, so the alert shows once. Null when there is none.
 var eformSaveError = null;
 
 window.onerror = function uncaughtExceptionHandler(message, source, lineNumber, colno, error) {
@@ -126,14 +126,17 @@ window.onerror = function uncaughtExceptionHandler(message, source, lineNumber, 
     let context = document.getElementById("context").value;
     jQuery.post(context + "/eform/logEformError.do", eform);
 
-    // Errors while the user fills in the eForm stay silent, only a broken Save is shown.
+    // An error in the eForm's SubmitButton onclick is not thrown back to click() in remoteSave(),
+    // it ends up here. Show it only when it broke a Save; errors while the eForm opens or while
+    // the user fills it in stay silent, as before.
     if (eformSaveRunning) {
         reportEformSaveError(message);
     }
 }
 
 /**
- * Shows the first eForm script error of a toolbar Save and hides the spinner.
+ * Shows the alert for an eForm script error during a toolbar Save and hides the spinner,
+ * so the user is not left waiting on a save that stopped. Only the first error of a Save is shown.
  *
  * @param {string} message - the error text, shown as plain text
  */
@@ -147,11 +150,12 @@ function reportEformSaveError(message) {
 }
 
 /**
- * Tells the user that the eForm's own script failed during a toolbar Save, so the eForm may not be saved.
+ * Shows the red alert that the eForm's own script failed during a toolbar Save, so the eForm may not be saved.
  *
  * @param {string} message - the browser's error message, shown as plain text
  */
 function showEformScriptErrorAlert(message) {
+    // Set as text first, so the error message cannot add HTML to the alert.
     const text = document.createElement('span');
     text.textContent = message;
     createAndShowAlert('eform-script-error-alert',
@@ -174,6 +178,7 @@ function getEForm() {
 function submitEForm() {
 	const ef = getEForm();
 	if (!ef) {
+		// Download turns the spinner on before saving.
 		HideSpin();
 		showErrorAlert();
 		return false;
@@ -182,11 +187,12 @@ function submitEForm() {
 	return true;
 }
 
-// Hidden fields that Download, Fax, Email and Add to Documents put in the form, telling the server what to do after the save.
+// Fields that Download, Fax, Email and Add to Documents put in the eForm form, telling the server what to do
+// after the save (for example faxEForm=true opens the Fax screen). Kept here so they can be taken out again.
 var toolbarActionFields = [];
 
 /**
- * Adds a hidden field to the eForm form for a toolbar action, so it can be taken out again if the save does not go through.
+ * Adds a hidden field for a toolbar action to the eForm form and remembers it.
  *
  * @param {string} id - the field id
  * @param {string} name - the field name sent to the server
@@ -203,8 +209,9 @@ function addToolbarActionField(id, name, value) {
 }
 
 /**
- * Takes out the fields an earlier toolbar action left in the form when its save did not go through,
- * so the next save does not also fax, email, download or add to documents.
+ * Takes the toolbar action fields out of the eForm form again. Used when a save stops and before
+ * each new save, so a later save does not also open the Fax screen, email, download or add to Documents.
+ * A field the eForm had itself gets its old value back instead of being removed.
  */
 function clearToolbarActionFields() {
 	toolbarActionFields.forEach(function (action) {
@@ -212,6 +219,7 @@ function clearToolbarActionFields() {
 			action.field.remove();
 		} else {
 			action.field.value = action.oldValue;
+			action.field.checked = action.oldChecked;
 		}
 	});
 	toolbarActionFields = [];
@@ -220,18 +228,37 @@ function clearToolbarActionFields() {
 	/**
 	 * Triggers the eForm save/submit function
 	 *
-	 * @param {boolean} keepActionFields - true when called by a toolbar action that has just added its own fields
+	 * @param {boolean} keepActionFields - true when called by Download, Fax, Email or Add to Documents,
+	 *                                     which have just added their own action fields
 	 */
 function remoteSave(keepActionFields) {
 
+	// A plain Save or Print takes out action fields left by an earlier action whose save stopped.
 	if (!keepActionFields) {
 		clearToolbarActionFields();
 	}
 
 	eformSaveRunning = true;
 	eformSaveError = null;
+
+	// The eForm's save code (releaseDirtyFlag(), saveRTL()) can clear needToConfirm before it fails.
+	// Remember it, so the "unsaved changes" warning can be put back when the save stops.
+	const hasDirtyFlag = typeof needToConfirm !== "undefined";
+	const wasDirty = hasDirtyFlag ? needToConfirm : false;
+	// Used when the eForm's own save code throws: the half-prepared form is not submitted.
+	// Puts back the unsaved-changes warning, takes out the action fields and shows the error.
+	const stopSave = function (e) {
+		if (hasDirtyFlag) {
+			needToConfirm = wasDirty;
+		}
+		clearToolbarActionFields();
+		reportEformSaveError(String(e));
+		return false;
+	};
+
 	try {
-		// bind the spinner to the form submit event, but not when the eForm's script already failed.
+		// bind the spinner to the form submit event, but not when the eForm's script already failed,
+		// so the user is not left with a spinner that never goes away.
 		jQuery('form').on('submit', function(e) {
 			if (!eformSaveError) {
 				ShowSpin(true);
@@ -242,17 +269,18 @@ function remoteSave(keepActionFields) {
 
 		moveSubject();
 
+		// Rich Text Letter eForms.
 		if (typeof saveRTL === "function") {
 			try {
 				window["saveRTL"]();
 			} catch (e) {
-				reportEformSaveError(String(e));
-				return false;
+				return stopSave(e);
 			}
 			document.RichTextLetter.submit();
 			return true;
 		}
 
+		// eForms with a hidden SubmitButton. An error in its onclick goes to window.onerror, not to this catch.
 		if (document.getElementsByName("SubmitButton") && document.getElementsByName("SubmitButton")[0]) {
 			try {
 				document.getElementsByName("SubmitButton")[0].click();
@@ -262,8 +290,7 @@ function remoteSave(keepActionFields) {
 			}
 		}
 
-		const hasDirtyFlag = typeof needToConfirm !== "undefined";
-		const wasDirty = hasDirtyFlag ? needToConfirm : false;
+		// eForms without a SubmitButton: run their save code, then submit the form.
 		try {
 			if (typeof releaseDirtyFlag === "function") {
 				window["releaseDirtyFlag"]();
@@ -272,13 +299,7 @@ function remoteSave(keepActionFields) {
 				window["submission"]();
 			}
 		} catch (e) {
-			// The eForm's own save code failed, so do not submit a half-prepared form,
-			// and keep the warning about unsaved changes.
-			if (hasDirtyFlag) {
-				needToConfirm = wasDirty;
-			}
-			reportEformSaveError(String(e));
-			return false;
+			return stopSave(e);
 		}
 
 		try {
@@ -287,13 +308,17 @@ function remoteSave(keepActionFields) {
 			showErrorAlert();
 		}
 
+		// The form was not submitted.
 		HideSpin();
+		clearToolbarActionFields();
 	} catch (e) {
+		// The form was not submitted.
 		HideSpin();
+		clearToolbarActionFields();
 		showErrorAlert();
 	} finally {
 		eformSaveRunning = false;
-		// Clear the error so a later submit shows the spinner again.
+		// Clear the error, so a later submit through the eForm's own button shows the spinner again.
 		eformSaveError = null;
 	}
 
@@ -467,6 +492,7 @@ function addEFormAttachments() {
  */
 function remoteDownload() {
     ShowSpin(true);
+    // Take out action fields left by an earlier action whose save stopped, then add this one.
     clearToolbarActionFields();
     addToolbarActionField("saveAndDownloadEForm", "saveAndDownloadEForm", "true");
 
@@ -495,6 +521,7 @@ function downloadEForm() {
  * open the Oscar Fax dialog.
  */
 function remoteFax() {
+    // Take out action fields left by an earlier action whose save stopped, then add this one.
     clearToolbarActionFields();
     addToolbarActionField("faxAction", "faxEForm", "true");
 
@@ -543,6 +570,7 @@ function remoteEmail() {
         }
     }
 
+    // Take out action fields left by an earlier action whose save stopped, then add this one.
     clearToolbarActionFields();
     addToolbarActionField("emailAction", "emailEForm", "true");
     remoteSave(true);
@@ -625,12 +653,15 @@ function hailMary() {
  */
 function remoteEdocument() {
 
+    // Take out action fields left by an earlier action whose save stopped, then add this one.
     clearToolbarActionFields();
     const edocElement = document.getElementById("saveAsEdoc");
     if (edocElement) {
-        // The eForm has its own field: remember its value so it can be put back.
-        toolbarActionFields.push({ field: edocElement, created: false, oldValue: edocElement.value });
+        // The eForm has its own saveAsEdoc field: remember its value, so it can be put back if the save stops.
+        toolbarActionFields.push({ field: edocElement, created: false, oldValue: edocElement.value, oldChecked: edocElement.checked });
         edocElement.value = 'true';
+        // In case the field is a checkbox: a checkbox is only sent with the form when it is ticked.
+        edocElement.checked = true;
     } else {
         addToolbarActionField("saveAsEdoc", "saveAsEdoc", "true");
     }
@@ -1336,7 +1367,8 @@ function showError(message) {
     alert(message.replace(/\\n/g, "\n"));
 }
 
-// The pending fade-out of HideSpin(), cancelled when the spinner is shown again.
+// The pending 300 ms fade-out started by HideSpin(). ShowSpin() cancels it, so a spinner shown
+// again right after being hidden is not hidden by the old fade-out.
 var hideSpinTimer = null;
 
 /*
@@ -1348,6 +1380,7 @@ function ShowSpin(locked) {
     let screen = document.getElementById("oscar-spinner-screen");
     let spinner = document.getElementById("oscar-spinner");
 
+    // Cancel a fade-out still running from HideSpin().
     clearTimeout(hideSpinTimer);
     spinner.style.opacity = "1";
     screen.classList.add("active-oscar-spinner");
