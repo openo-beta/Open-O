@@ -213,7 +213,9 @@ function remoteSave() {
 				window["submission"]();
 				return submitEForm();
 			} catch (e) {
-				showErrorAlert();
+				// The eForm's own save code failed, so do not submit a half-prepared form.
+				showEformScriptErrorAlert(String(e));
+				return false;
 			}
 		}
 
@@ -228,6 +230,8 @@ function remoteSave() {
 		showErrorAlert();
 	} finally {
 		eformSaveRunning = false;
+		// Clear the error so a later submit shows the spinner again.
+		eformSaveError = null;
 	}
 
 	return false;
