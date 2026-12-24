@@ -182,10 +182,51 @@ function submitEForm() {
 	return true;
 }
 
+// Hidden fields that Download, Fax, Email and Add to Documents put in the form, telling the server what to do after the save.
+var toolbarActionFields = [];
+
+/**
+ * Adds a hidden field to the eForm form for a toolbar action, so it can be taken out again if the save does not go through.
+ *
+ * @param {string} id - the field id
+ * @param {string} name - the field name sent to the server
+ * @param {string} value - the field value
+ */
+function addToolbarActionField(id, name, value) {
+	const field = document.createElement("input");
+	field.setAttribute("id", id);
+	field.setAttribute("name", name);
+	field.setAttribute("value", value);
+	field.setAttribute("type", "hidden");
+	document.forms[0].appendChild(field);
+	toolbarActionFields.push({ field: field, created: true });
+}
+
+/**
+ * Takes out the fields an earlier toolbar action left in the form when its save did not go through,
+ * so the next save does not also fax, email, download or add to documents.
+ */
+function clearToolbarActionFields() {
+	toolbarActionFields.forEach(function (action) {
+		if (action.created) {
+			action.field.remove();
+		} else {
+			action.field.value = action.oldValue;
+		}
+	});
+	toolbarActionFields = [];
+}
+
 	/**
 	 * Triggers the eForm save/submit function
+	 *
+	 * @param {boolean} keepActionFields - true when called by a toolbar action that has just added its own fields
 	 */
-function remoteSave() {
+function remoteSave(keepActionFields) {
+
+	if (!keepActionFields) {
+		clearToolbarActionFields();
+	}
 
 	eformSaveRunning = true;
 	eformSaveError = null;
@@ -221,20 +262,23 @@ function remoteSave() {
 			}
 		}
 
-		if(typeof releaseDirtyFlag === "function")
-		{
-			window["releaseDirtyFlag"]();
-		}
-
-		if (typeof submission === "function") {
-			try {
-				window["submission"]();
-			} catch (e) {
-				// The eForm's own save code failed, so do not submit a half-prepared form.
-				reportEformSaveError(String(e));
-				return false;
+		const hasDirtyFlag = typeof needToConfirm !== "undefined";
+		const wasDirty = hasDirtyFlag ? needToConfirm : false;
+		try {
+			if (typeof releaseDirtyFlag === "function") {
+				window["releaseDirtyFlag"]();
 			}
-			return submitEForm();
+			if (typeof submission === "function") {
+				window["submission"]();
+			}
+		} catch (e) {
+			// The eForm's own save code failed, so do not submit a half-prepared form,
+			// and keep the warning about unsaved changes.
+			if (hasDirtyFlag) {
+				needToConfirm = wasDirty;
+			}
+			reportEformSaveError(String(e));
+			return false;
 		}
 
 		try {
@@ -423,14 +467,10 @@ function addEFormAttachments() {
  */
 function remoteDownload() {
     ShowSpin(true);
-    const newElement = document.createElement("input");
-    newElement.setAttribute("id", "saveAndDownloadEForm");
-    newElement.setAttribute("name", "saveAndDownloadEForm");
-    newElement.setAttribute("value", "true");
-    newElement.setAttribute("type", "hidden");
-    document.forms[0].appendChild(newElement);
+    clearToolbarActionFields();
+    addToolbarActionField("saveAndDownloadEForm", "saveAndDownloadEForm", "true");
 
-    remoteSave();
+    remoteSave(true);
 }
 
 function downloadEForm() {
@@ -455,12 +495,8 @@ function downloadEForm() {
  * open the Oscar Fax dialog.
  */
 function remoteFax() {
-    const newElement = document.createElement("input");
-    newElement.setAttribute("id", "faxAction");
-    newElement.setAttribute("name", "faxEForm");
-    newElement.setAttribute("value", "true");
-    newElement.setAttribute("type", "hidden");
-    document.forms[0].appendChild(newElement);
+    clearToolbarActionFields();
+    addToolbarActionField("faxAction", "faxEForm", "true");
 
     /*
      * This helps carry forward the select list values of fax recipients
@@ -473,25 +509,12 @@ function remoteFax() {
         const recipient = selectedOption.getAttribute('name');
 
         if (recipientFaxNumber) {
-            const recipientElement = document.createElement("input");
-            recipientElement.setAttribute("id", "recipient");
-            recipientElement.setAttribute("name", "recipient");
-            recipientElement.setAttribute("value", recipient);
-            recipientElement.setAttribute("type", "hidden");
-
-            document.forms[0].appendChild(recipientElement);
-
-            const recipientNumberElement = document.createElement("input");
-            recipientNumberElement.setAttribute("id", "recipientFaxNumber");
-            recipientNumberElement.setAttribute("name", "recipientFaxNumber");
-            recipientNumberElement.setAttribute("value", recipientFaxNumber);
-            recipientNumberElement.setAttribute("type", "hidden");
-
-            document.forms[0].appendChild(recipientNumberElement);
+            addToolbarActionField("recipient", "recipient", recipient);
+            addToolbarActionField("recipientFaxNumber", "recipientFaxNumber", recipientFaxNumber);
         }
     }
 
-    remoteSave();
+    remoteSave(true);
 }
 
 /**
@@ -520,13 +543,9 @@ function remoteEmail() {
         }
     }
 
-    const newElement = document.createElement("input");
-    newElement.setAttribute("id", "emailAction");
-    newElement.setAttribute("name", "emailEForm");
-    newElement.setAttribute("value", "true");
-    newElement.setAttribute("type", "hidden");
-    document.forms[0].appendChild(newElement);
-    remoteSave();
+    clearToolbarActionFields();
+    addToolbarActionField("emailAction", "emailEForm", "true");
+    remoteSave(true);
 
 }
 
@@ -606,19 +625,17 @@ function hailMary() {
  */
 function remoteEdocument() {
 
+    clearToolbarActionFields();
     const edocElement = document.getElementById("saveAsEdoc");
     if (edocElement) {
+        // The eForm has its own field: remember its value so it can be put back.
+        toolbarActionFields.push({ field: edocElement, created: false, oldValue: edocElement.value });
         edocElement.value = 'true';
     } else {
-        const newElement = document.createElement("input");
-        newElement.setAttribute("id", "saveAsEdoc");
-        newElement.setAttribute("name", "saveAsEdoc");
-        newElement.setAttribute("value", "true");
-        newElement.setAttribute("type", "hidden");
-        document.forms[0].appendChild(newElement);
+        addToolbarActionField("saveAsEdoc", "saveAsEdoc", "true");
     }
 
-    remoteSave();
+    remoteSave(true);
 
 }
 
