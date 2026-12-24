@@ -127,11 +127,23 @@ window.onerror = function uncaughtExceptionHandler(message, source, lineNumber, 
     jQuery.post(context + "/eform/logEformError.do", eform);
 
     // Errors while the user fills in the eForm stay silent, only a broken Save is shown.
-    if (eformSaveRunning && !eformSaveError) {
-        eformSaveError = message;
-        HideSpin();
-        showEformScriptErrorAlert(message);
+    if (eformSaveRunning) {
+        reportEformSaveError(message);
     }
+}
+
+/**
+ * Shows the first eForm script error of a toolbar Save and hides the spinner.
+ *
+ * @param {string} message - the error text, shown as plain text
+ */
+function reportEformSaveError(message) {
+    if (eformSaveError) {
+        return;
+    }
+    eformSaveError = message;
+    HideSpin();
+    showEformScriptErrorAlert(message);
 }
 
 /**
@@ -162,6 +174,7 @@ function getEForm() {
 function submitEForm() {
 	const ef = getEForm();
 	if (!ef) {
+		HideSpin();
 		showErrorAlert();
 		return false;
 	}
@@ -189,7 +202,12 @@ function remoteSave() {
 		moveSubject();
 
 		if (typeof saveRTL === "function") {
-			window["saveRTL"]();
+			try {
+				window["saveRTL"]();
+			} catch (e) {
+				reportEformSaveError(String(e));
+				return false;
+			}
 			document.RichTextLetter.submit();
 			return true;
 		}
@@ -211,12 +229,12 @@ function remoteSave() {
 		if (typeof submission === "function") {
 			try {
 				window["submission"]();
-				return submitEForm();
 			} catch (e) {
 				// The eForm's own save code failed, so do not submit a half-prepared form.
-				showEformScriptErrorAlert(String(e));
+				reportEformSaveError(String(e));
 				return false;
 			}
+			return submitEForm();
 		}
 
 		try {
@@ -227,6 +245,7 @@ function remoteSave() {
 
 		HideSpin();
 	} catch (e) {
+		HideSpin();
 		showErrorAlert();
 	} finally {
 		eformSaveRunning = false;
@@ -1300,6 +1319,9 @@ function showError(message) {
     alert(message.replace(/\\n/g, "\n"));
 }
 
+// The pending fade-out of HideSpin(), cancelled when the spinner is shown again.
+var hideSpinTimer = null;
+
 /*
  * Show or hide the loading spinner
  * if locked is true: can't click away
@@ -1309,6 +1331,8 @@ function ShowSpin(locked) {
     let screen = document.getElementById("oscar-spinner-screen");
     let spinner = document.getElementById("oscar-spinner");
 
+    clearTimeout(hideSpinTimer);
+    spinner.style.opacity = "1";
     screen.classList.add("active-oscar-spinner");
     spinner.classList.add("active-oscar-spinner");
 
@@ -1327,7 +1351,8 @@ function HideSpin() {
     screen.classList.remove("active-oscar-spinner");
     spinner.style.opacity = "0";
 
-    setTimeout(function () {
+    clearTimeout(hideSpinTimer);
+    hideSpinTimer = setTimeout(function () {
         spinner.classList.remove("active-oscar-spinner");
         spinner.style.opacity = "1";
     }, 300);
