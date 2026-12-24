@@ -110,6 +110,11 @@ document.addEventListener("DOMContentLoaded", function(){
 	}
 	});
 
+// True while a toolbar Save runs the eForm's own submit code.
+var eformSaveRunning = false;
+// The eForm's own script error during the current Save, null when none.
+var eformSaveError = null;
+
 window.onerror = function uncaughtExceptionHandler(message, source, lineNumber, colno, error) {
     // return alert('This eForm contains source code errors that will cause a failure of functionality or loss of data.\n\n' +
     // 	'Please go to OSCARGalaxy.org for an updated version of this eForm, or  if a new version is not available, contact info@oscarbc.ca to request a repair.\n\n' +
@@ -120,6 +125,27 @@ window.onerror = function uncaughtExceptionHandler(message, source, lineNumber, 
     eform.error = message;
     let context = document.getElementById("context").value;
     jQuery.post(context + "/eform/logEformError.do", eform);
+
+    // Errors while the user fills in the eForm stay silent, only a broken Save is shown.
+    if (eformSaveRunning && !eformSaveError) {
+        eformSaveError = message;
+        HideSpin();
+        showEformScriptErrorAlert(message);
+    }
+}
+
+/**
+ * Tells the user that the eForm's own script failed during a toolbar Save, so the eForm may not be saved.
+ *
+ * @param {string} message - the browser's error message, shown as plain text
+ */
+function showEformScriptErrorAlert(message) {
+    const text = document.createElement('span');
+    text.textContent = message;
+    createAndShowAlert('eform-script-error-alert',
+        'This eForm has an error, so it may not have been saved. ' +
+        'Ask your OpenO administrator to fix this eForm. Error: ' + text.innerHTML,
+        'danger', 30, undefined);
 }
 
 function getEForm() {
@@ -148,10 +174,14 @@ function submitEForm() {
 	 */
 function remoteSave() {
 
+	eformSaveRunning = true;
+	eformSaveError = null;
 	try {
-		// bind the spinner to the form submit event.
+		// bind the spinner to the form submit event, but not when the eForm's script already failed.
 		jQuery('form').on('submit', function(e) {
-			ShowSpin(true);
+			if (!eformSaveError) {
+				ShowSpin(true);
+			}
 		});
 
 		appendImageInputs();
@@ -196,6 +226,8 @@ function remoteSave() {
 		HideSpin();
 	} catch (e) {
 		showErrorAlert();
+	} finally {
+		eformSaveRunning = false;
 	}
 
 	return false;
