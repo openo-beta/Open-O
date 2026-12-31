@@ -296,7 +296,7 @@ public class EFormBase {
         document.outputSettings().prettyPrint(false);
 
         // Note the fields of each form, to compare after the fix.
-        List<List<String>> fieldNames = fieldNamesPerForm(document);
+        List<List<Integer>> fields = fieldsPerForm(document);
 
         // Move each form that has fields outside it.
         for (FormElement form : document.select("form").forms()) {
@@ -310,7 +310,7 @@ public class EFormBase {
         // same fields as before.
         String fixedHtml = document.outerHtml();
         Document fixed = Jsoup.parse(fixedHtml);
-        if (hasFieldsOutsideForms(fixed) || !fieldNamesPerForm(fixed).equals(fieldNames)) {
+        if (hasFieldsOutsideForms(fixed) || !fieldsPerForm(fixed).equals(fields)) {
             return null;
         }
         return fixedHtml;
@@ -369,19 +369,30 @@ public class EFormBase {
     }
 
     /**
+     * Lists the fields of each form by their position among all fields in the page, so two
+     * fields with the same name are still told apart. Moving a form tag does not change the
+     * order of the fields, so a correct fix gives the same lists.
+     *
      * @param document Document the parsed HTML
-     * @return List of the field names jsoup lists for each form, in page order
+     * @return List of the positions of the fields jsoup lists for each form, in page order
      */
-    private static List<List<String>> fieldNamesPerForm(Document document) {
-        List<List<String>> names = new ArrayList<>();
-        for (FormElement form : document.select("form").forms()) {
-            List<String> formNames = new ArrayList<>();
-            for (Element field : form.elements()) {
-                formNames.add(field.attr("name"));
+    private static List<List<Integer>> fieldsPerForm(Document document) {
+        List<Element> allFields = new ArrayList<>();
+        for (Element element : document.getAllElements()) {
+            if (element.tag().isFormListed()) {
+                allFields.add(element);
             }
-            names.add(formNames);
         }
-        return names;
+
+        List<List<Integer>> fields = new ArrayList<>();
+        for (FormElement form : document.select("form").forms()) {
+            List<Integer> formFields = new ArrayList<>();
+            for (Element field : form.elements()) {
+                formFields.add(allFields.indexOf(field));
+            }
+            fields.add(formFields);
+        }
+        return fields;
     }
 
     /**

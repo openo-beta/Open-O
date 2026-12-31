@@ -129,6 +129,16 @@ class EFormFieldsOutsideFormUnitTest extends OpenOUnitTestBase {
     }
 
     @Test
+    @DisplayName("should not fix the form when the fix would swap in another field with the same name")
+    void shouldReturnNull_whenFixSwapsFieldWithSameName() {
+        // Like the test above, but the field pulled in has the same name as the field left out.
+        String html = "<!DOCTYPE html><html><body><table><tr><td><input name=\"a\"></td></tr>"
+                + "<form id=\"f\"><input name=\"a\"></table><input name=\"b\"></form></body></html>";
+
+        assertThat(EFormBase.moveFormsAroundFields(html)).isNull();
+    }
+
+    @Test
     @DisplayName("should not fix the form when it comes after its last field")
     void shouldReturnNull_whenFormComesAfterItsLastField() {
         // jsoup moves the field and the div in front of the table, so the form comes after them.
