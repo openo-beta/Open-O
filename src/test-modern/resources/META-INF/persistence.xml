@@ -42,6 +42,8 @@
         <class>ca.openosp.openo.commn.model.Prescription</class>
         <!-- Lab routing entity (PatientLabRoutingDao integration tests) -->
         <class>ca.openosp.openo.commn.model.PatientLabRouting</class>
+        <!-- Provider schedule entity (RScheduleDao integration tests) -->
+        <class>ca.openosp.openo.commn.model.RSchedule</class>
         <!-- HBM.XML mapped entities -->
         <mapping-file>ca/openosp/openo/commn/model/Provider.hbm.xml</mapping-file>
         <mapping-file>ca/openosp/openo/commn/model/Demographic.hbm.xml</mapping-file>

@@ -22,7 +22,14 @@ public interface RScheduleDao extends AbstractDao<RSchedule> {
 
     RSchedule search_rschedule_current2(String providerNo, Date sdate);
 
-    List<RSchedule> search_rschedule_future1(String providerNo, Date sdate);
+    /**
+     * Finds a provider's active schedules that end after the given date, however long ago they started.
+     *
+     * @param providerNo String the provider number
+     * @param cutoff Date schedules ending on or before this date are left out
+     * @return List<RSchedule> the matching schedules, ordered by start date
+     */
+    List<RSchedule> search_rschedule_future1(String providerNo, Date cutoff);
 
     List<RSchedule> findByProviderNoAndDates(String providerNo, Date apptDate);
 }
