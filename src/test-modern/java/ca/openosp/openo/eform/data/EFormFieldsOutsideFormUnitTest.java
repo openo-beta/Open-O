@@ -119,6 +119,26 @@ class EFormFieldsOutsideFormUnitTest extends OpenOUnitTestBase {
     }
 
     @Test
+    @DisplayName("should not fix the form when the fix would change which fields belong to it")
+    void shouldReturnNull_whenFixChangesFormFields() {
+        // The fix would put field "outside" in the form and leave field "a" out: same count, other fields.
+        String html = "<!DOCTYPE html><html><body><table><tr><td><input name=\"outside\"></td></tr>"
+                + "<form id=\"f\"><input name=\"a\"></table><input name=\"b\"></form></body></html>";
+
+        assertThat(EFormBase.moveFormsAroundFields(html)).isNull();
+    }
+
+    @Test
+    @DisplayName("should not fix the form when it comes after its last field")
+    void shouldReturnNull_whenFormComesAfterItsLastField() {
+        // jsoup moves the field and the div in front of the table, so the form comes after them.
+        String html = "<!DOCTYPE html><html><body><table><form id=\"f\"><input name=\"a\"><div>x</div></form>"
+                + "</table></body></html>";
+
+        assertThat(EFormBase.moveFormsAroundFields(html)).isNull();
+    }
+
+    @Test
     @DisplayName("should fix the form in the eForm page HTML")
     void shouldFixPageHtml_whenEFormPageIsBuilt() {
         registerMock(EFormDataDao.class, mock(EFormDataDao.class));

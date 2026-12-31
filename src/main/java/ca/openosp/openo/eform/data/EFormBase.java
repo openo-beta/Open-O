@@ -284,7 +284,7 @@ public class EFormBase {
      * <div><input name="b"></div></form>
      * }</pre>
      * <p>The result is only used if, parsed again by jsoup, no field is outside its form and
-     * each form has the same number of fields as before.</p>
+     * each form has the same fields as before.</p>
      *
      * @param html String the eForm HTML
      * @return String the fixed HTML, or null when that check fails
@@ -295,8 +295,8 @@ public class EFormBase {
         Document document = Jsoup.parse(html);
         document.outputSettings().prettyPrint(false);
 
-        // Count the fields of each form, to compare after the fix.
-        List<Integer> fieldCounts = fieldCountPerForm(document);
+        // Note the fields of each form, to compare after the fix.
+        List<List<String>> fieldNames = fieldNamesPerForm(document);
 
         // Move each form that has fields outside it.
         for (FormElement form : document.select("form").forms()) {
@@ -306,10 +306,11 @@ public class EFormBase {
             }
         }
 
-        // Parse the fixed HTML again: no field may be outside its form, and the counts must match.
+        // Parse the fixed HTML again: no field may be outside its form, and each form must have the
+        // same fields as before.
         String fixedHtml = document.outerHtml();
         Document fixed = Jsoup.parse(fixedHtml);
-        if (hasFieldsOutsideForms(fixed) || !fieldCountPerForm(fixed).equals(fieldCounts)) {
+        if (hasFieldsOutsideForms(fixed) || !fieldNamesPerForm(fixed).equals(fieldNames)) {
             return null;
         }
         return fixedHtml;
@@ -332,6 +333,11 @@ public class EFormBase {
         // Find which children of holder contain the form and the last field.
         int from = childOf(holder, form).siblingIndex();
         int to = childOf(holder, lastField).siblingIndex();
+
+        // If the form comes after its last field, leave it: the check after the move refuses the fix.
+        if (from > to) {
+            return;
+        }
 
         // Wrap those children in a copy of the form tag, with the same attributes.
         Element newForm = form.shallowClone();
@@ -364,14 +370,18 @@ public class EFormBase {
 
     /**
      * @param document Document the parsed HTML
-     * @return List of the number of fields jsoup lists for each form, in page order
+     * @return List of the field names jsoup lists for each form, in page order
      */
-    private static List<Integer> fieldCountPerForm(Document document) {
-        List<Integer> counts = new ArrayList<>();
+    private static List<List<String>> fieldNamesPerForm(Document document) {
+        List<List<String>> names = new ArrayList<>();
         for (FormElement form : document.select("form").forms()) {
-            counts.add(form.elements().size());
+            List<String> formNames = new ArrayList<>();
+            for (Element field : form.elements()) {
+                formNames.add(field.attr("name"));
+            }
+            names.add(formNames);
         }
-        return counts;
+        return names;
     }
 
     /**
