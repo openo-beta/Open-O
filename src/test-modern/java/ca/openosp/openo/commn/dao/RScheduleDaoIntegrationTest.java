@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Integration tests for {@link RScheduleDao#search_rschedule_future1}: the schedules offered in the
  * Schedule Template Setting dropdown.
  *
- * @since 2026-12-30
+ * @since 2026-12-31
  */
 @DisplayName("RScheduleDao integration tests")
 @Tag("integration")
