@@ -26,7 +26,10 @@
 
 package ca.openosp.openo.eform.data;
 
+import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.FormElement;
 import ca.openosp.openo.documentManager.ConvertToEdoc;
 import ca.openosp.openo.utility.MiscUtils;
 import ca.openosp.openo.util.StringBuilderUtils;
@@ -34,6 +37,7 @@ import ca.openosp.openo.util.UtilDateUtilities;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 
 public class EFormBase {
     protected final String imageMarker = "${oscar_image_path}";
@@ -231,11 +235,155 @@ public class EFormBase {
              * use the ConvertToEdoc utilities for consistent use of the JSoup parser.
              */
             this.document = ConvertToEdoc.getDocument(this.formHtml, this.realPath);
+            // Fields left outside their form in the parsed HTML are not saved, so move the form.
+            if (this.document != null && hasFieldsOutsideForms(this.document)) {
+                String fixedHtml = moveFormsAroundFields(this.formHtml);
+                if (fixedHtml != null) {
+                    this.document = ConvertToEdoc.getDocument(fixedHtml, this.realPath);
+                } else {
+                    MiscUtils.getLogger().warn("eForm " + this.fid + " has fields outside its form that could not be put back inside it");
+                }
+            }
         }
         if (this.document == null) {
             MiscUtils.getLogger().error("There was a problem while parsing this eForm into a JSoup DOM. Exception needed?");
         }
         return document;
+    }
+
+    /**
+     * Checks whether any form in the parsed HTML has fields outside it.
+     *
+     * <p>For example, in this eForm HTML the form is closed after its div has ended:</p>
+     * <pre>{@code
+     * <div><form><input name="a"></div>
+     * <div><input name="b"></div></form>
+     * }</pre>
+     * <p>jsoup ends the form at the first {@code </div>}, so in the parsed HTML field b is
+     * outside the form and the browser does not send it on submit.</p>
+     *
+     * @param document Document the parsed eForm HTML
+     * @return boolean true when a form has a field outside it
+     * @since 2026-12-30
+     */
+    static boolean hasFieldsOutsideForms(Document document) {
+        for (FormElement form : document.select("form").forms()) {
+            if (!fieldsOutside(form).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Moves each form tag so the form holds all of its fields.
+     *
+     * <p>For the example in {@link #hasFieldsOutsideForms(Document)}, the result is:</p>
+     * <pre>{@code
+     * <form><div><input name="a"></div>
+     * <div><input name="b"></div></form>
+     * }</pre>
+     * <p>The result is only used if, parsed again by jsoup, no field is outside its form and
+     * each form has the same number of fields as before.</p>
+     *
+     * @param html String the eForm HTML
+     * @return String the fixed HTML, or null when that check fails
+     * @since 2026-12-30
+     */
+    static String moveFormsAroundFields(String html) {
+        // Parse the eForm HTML with jsoup, keeping its spacing as it is.
+        Document document = Jsoup.parse(html);
+        document.outputSettings().prettyPrint(false);
+
+        // Count the fields of each form, to compare after the fix.
+        List<Integer> fieldCounts = fieldCountPerForm(document);
+
+        // Move each form that has fields outside it.
+        for (FormElement form : document.select("form").forms()) {
+            List<Element> outside = fieldsOutside(form);
+            if (!outside.isEmpty()) {
+                moveForm(form, outside.getLast());
+            }
+        }
+
+        // Parse the fixed HTML again: no field may be outside its form, and the counts must match.
+        String fixedHtml = document.outerHtml();
+        Document fixed = Jsoup.parse(fixedHtml);
+        if (hasFieldsOutsideForms(fixed) || !fieldCountPerForm(fixed).equals(fieldCounts)) {
+            return null;
+        }
+        return fixedHtml;
+    }
+
+    /**
+     * In the parsed HTML, puts the form tag around everything from the element holding the form
+     * to the element holding its last field, and removes the old form tag.
+     *
+     * @param form FormElement the form
+     * @param lastField Element the last of its fields that is outside it
+     */
+    private static void moveForm(FormElement form, Element lastField) {
+        // Find the closest element that contains both the form and its last field.
+        Element holder = form.parent();
+        while (!lastField.parents().contains(holder)) {
+            holder = holder.parent();
+        }
+
+        // Find which children of holder contain the form and the last field.
+        int from = childOf(holder, form).siblingIndex();
+        int to = childOf(holder, lastField).siblingIndex();
+
+        // Wrap those children in a copy of the form tag, with the same attributes.
+        Element newForm = form.shallowClone();
+        newForm.appendChildren(new ArrayList<>(holder.childNodes().subList(from, to + 1)));
+        holder.insertChildren(from, newForm);
+
+        // Remove the old form tag, but keep what is inside it.
+        form.unwrap();
+    }
+
+    /**
+     * Finds the fields that belong to the form but are not inside it.
+     *
+     * <p>When jsoup parses the HTML, it lists every field between {@code <form>} and
+     * {@code </form>} as the form's field ({@code form.elements()}), even fields it had to leave
+     * outside the form. A field is outside when {@code closest("form")} is not this form.</p>
+     *
+     * @param form FormElement a form
+     * @return List of those fields, in page order
+     */
+    private static List<Element> fieldsOutside(FormElement form) {
+        List<Element> outside = new ArrayList<>();
+        for (Element field : form.elements()) {
+            if (field.closest("form") != form) {
+                outside.add(field);
+            }
+        }
+        return outside;
+    }
+
+    /**
+     * @param document Document the parsed HTML
+     * @return List of the number of fields jsoup lists for each form, in page order
+     */
+    private static List<Integer> fieldCountPerForm(Document document) {
+        List<Integer> counts = new ArrayList<>();
+        for (FormElement form : document.select("form").forms()) {
+            counts.add(form.elements().size());
+        }
+        return counts;
+    }
+
+    /**
+     * @param holder Element an element in the parsed HTML
+     * @param element Element an element inside holder
+     * @return Element the direct child of holder that is or contains element
+     */
+    private static Element childOf(Element holder, Element element) {
+        while (element.parent() != holder) {
+            element = element.parent();
+        }
+        return element;
     }
 
     public String getRealPath() {
