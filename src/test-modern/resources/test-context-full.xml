@@ -208,6 +208,7 @@
     <bean id="providerSignatureDao" class="ca.openosp.openo.commn.dao.ProviderSignatureDaoImpl" autowire="byName" />
     <bean id="prescriptionDao" class="ca.openosp.openo.commn.dao.PrescriptionDaoImpl" autowire="byName" />
     <bean id="hashAuditDao" class="ca.openosp.openo.commn.dao.HashAuditDaoImpl" autowire="byName" />
+    <bean id="rScheduleDao" class="ca.openosp.openo.commn.dao.RScheduleDaoImpl" autowire="byName" />
 
     <!--
       Resolved by TicklerList2Action's field initialisers via SpringUtils.getBean(), so the context
